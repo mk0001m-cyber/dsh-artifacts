@@ -12,34 +12,25 @@ export async function render(root, app) {
         <h2>Заказы</h2>
         <p>${countText} · работы, патроны и доноры</p>
       </div>
-      <div class="row" style="gap:8px">
-        <button class="btn btn-ghost" id="quick-order" type="button">⚡ Быстрый</button>
-        <button class="btn btn-primary" id="add-order" type="button">+ Заказ</button>
-      </div>
+      <button class="btn btn-primary" id="add-order" type="button">+ Заказ</button>
     </div>
     <div id="orders-list" class="order-list"></div>
   `;
 
   const list = root.querySelector('#orders-list');
   const addBtn = root.querySelector('#add-order');
-  const quickBtn = root.querySelector('#quick-order');
 
   if (!orders.length) {
     list.innerHTML = `
       <div class="empty">
         <b>Заказов пока нет</b>
-        Добавьте первый — патроны автоматически спишутся со склада.
-        <div><button class="btn btn-primary" id="empty-add" type="button">+ Добавить заказ</button></div>
+        Нажмите «+ Заказ» — патроны автоматически спишутся со склада.
       </div>`;
-    list.querySelector('#empty-add').addEventListener('click', () => openForm(app));
   } else {
     list.innerHTML = orders.map(orderCard).join('');
   }
 
   addBtn.addEventListener('click', () => openForm(app));
-  quickBtn.addEventListener('click', () => {
-    openOrderForm(app, null, { quick: true }).catch((e) => app.toast(errorText(e), 'error'));
-  });
 
   list.addEventListener('click', async (event) => {
     const btn = event.target.closest('[data-action]');

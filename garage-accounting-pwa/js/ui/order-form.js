@@ -501,6 +501,8 @@ export async function openOrderForm(app, orderId = null, options = {}) {
       }
       if (quick && andAnother) {
         await openOrderForm(app, null, { quick: true });
+      } else if (andAnother && !editing) {
+        await openOrderForm(app, null, {});
       }
     } catch (e) {
       saving = false;
@@ -516,7 +518,7 @@ export async function openOrderForm(app, orderId = null, options = {}) {
     { label: 'Отмена', className: 'btn-ghost', onClick: () => modal && modal.close() },
     { label: 'Сохранить', className: 'btn-primary', onClick: () => save(false) }
   ];
-  if (quick) {
+  if (!editing) {
     actions.push({
       label: 'Сохранить и ещё',
       className: 'btn-success',
