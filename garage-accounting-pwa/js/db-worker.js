@@ -22,6 +22,7 @@ import {
   dateRu,
   SLIP_SCHEMA_VERSION
 } from './salary.js';
+import { buildDashboardData } from './stats.js';
 
 const DB_DIR = 'garage-accounting';
 const DB_FILE = 'garage.db';
@@ -1034,6 +1035,26 @@ async function setCarryFlag(value) {
 }
 
 /* ------------------------------------------------------------------ */
+/*  Дашборд и ABC (этап 3)                                            */
+/* ------------------------------------------------------------------ */
+
+async function getDashboardData(period) {
+  const orders = await all('SELECT id, date, auto, donor_sum FROM orders ORDER BY date, id');
+  const works = await all('SELECT order_id, name, cost FROM order_works');
+  const items = await all('SELECT order_id, name, qty, total_rub FROM order_items');
+  const stock = await listStock();
+  const rate = Number(await getSetting('usd_rate', DEFAULT_SETTINGS.usd_rate)) || 92;
+  return buildDashboardData({
+    orders,
+    works,
+    items,
+    stock,
+    rate,
+    period: period || { type: 'all' }
+  });
+}
+
+/* ------------------------------------------------------------------ */
 /*  Прайсы                                                            */
 /* ------------------------------------------------------------------ */
 
@@ -1271,6 +1292,8 @@ const handlers = {
   'salary.receipts': () => listReceipts(),
   'salary.receipt': (p) => getReceipt(Number(p && p.id)),
 
+  'dashboard.stats': (p) => getDashboardData(p && p.period),
+
   'prices.patrons.list': () => listPatrons(),
   'prices.patrons.upsert': (p) => upsertPatron(p),
   'prices.patrons.remove': (p) => removePatron(Number(p && p.id)),
@@ -1287,20 +1310,33 @@ const handlers = {
   'backup.import': (p) => importDb(p && p.buffer)
 };
 
-self.addEventListener('message', async (event) => {
+/**
+ * Все операции на одном соединении SQLite выполняются строго по очереди.
+ * Без этого быстрый переход между экранами (например, предпросмотр зарплаты
+ * ещё считается, а пользователь уже открыл дашборд) запускает два запроса
+ * одновременно и SQLite отдаёт «disk I/O error».
+ */
+let operationQueue = Promise.resolve();
+
+self.addEventListener('message', (event) => {
   const data = event.data || {};
   const id = data.id;
-  try {
-    const handler = handlers[data.method];
-    if (!handler) throw new Error('Неизвестный метод: ' + data.method);
-    const result = await handler(data.args || {});
-    const transfer = result instanceof ArrayBuffer ? [result] : [];
-    self.postMessage({ id, ok: true, result }, transfer);
-  } catch (e) {
-    self.postMessage({
-      id,
-      ok: false,
-      error: { message: (e && e.message) || String(e) }
-    });
-  }
+
+  const task = async () => {
+    try {
+      const handler = handlers[data.method];
+      if (!handler) throw new Error('Неизвестный метод: ' + data.method);
+      const result = await handler(data.args || {});
+      const transfer = result instanceof ArrayBuffer ? [result] : [];
+      self.postMessage({ id, ok: true, result }, transfer);
+    } catch (e) {
+      self.postMessage({
+        id,
+        ok: false,
+        error: { message: (e && e.message) || String(e) }
+      });
+    }
+  };
+
+  operationQueue = operationQueue.then(task, task);
 });

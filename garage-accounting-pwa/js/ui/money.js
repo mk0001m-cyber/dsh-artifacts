@@ -7,24 +7,21 @@ import {
   dateTimeRu,
   errorText
 } from '../format.js';
+import { renderDashboard } from './dashboard.js';
 
 export async function render(root, app) {
-  const last = app.state.salary;
   root.innerHTML = `
     <div class="view-head">
       <div>
         <h2>Деньги</h2>
-        <p>${
-          last
-            ? `Последний расчёт: ${escHtml(last.period)} · ${money(last.total_final)}`
-            : 'Расчётов ещё не было'
-        }</p>
+        <p>Зарплата, квитки и аналитика</p>
       </div>
       <button class="btn btn-ghost" id="money-refresh" type="button">Обновить</button>
     </div>
     <div class="segmented" id="money-seg" role="tablist">
       <button class="seg-btn active" type="button" data-seg="salary" role="tab">Расчёт</button>
       <button class="seg-btn" type="button" data-seg="receipts" role="tab">Квитки</button>
+      <button class="seg-btn" type="button" data-seg="dashboard" role="tab">Аналитика</button>
     </div>
     <div id="money-body"></div>
   `;
@@ -58,7 +55,8 @@ export async function render(root, app) {
 
 async function showSegment(seg, body, app) {
   body.innerHTML = '';
-  if (seg === 'receipts') await renderReceipts(body, app);
+  if (seg === 'dashboard') await renderDashboard(body, app);
+  else if (seg === 'receipts') await renderReceipts(body, app);
   else await renderSalary(body, app);
 }
 
@@ -90,6 +88,14 @@ async function renderSalary(body, app) {
         <span class="spacer"></span>
         <span class="small muted" id="sal-period"></span>
       </div>
+    </div>
+
+    <div class="rate-note" style="margin:-4px 2px 10px" id="sal-last">
+      ${
+        last
+          ? `Последний расчёт: ${escHtml(last.period)} · ${money(last.total_final)}`
+          : 'Расчётов ещё не было'
+      }
     </div>
 
     <div id="sal-preview"></div>
