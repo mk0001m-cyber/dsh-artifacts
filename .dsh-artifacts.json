@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "artifacts": {
+    "dsh-check": {
+      "id": "dsh-check",
+      "title": "Проверка публикации из приложения DSH",
+      "kind": "html",
+      "createdAt": "2026-12-05T14:17:36.349Z",
+      "updatedAt": "2026-12-05T14:17:36.349Z",
+      "rev": 1,
+      "files": [
+        "index.html"
+      ],
+      "description": "Разовая проверка выделенного репозитория артефактов из приложения DSH"
+    }
+  },
+  "tombstones": []
+}
