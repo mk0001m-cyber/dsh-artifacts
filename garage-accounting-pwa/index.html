@@ -7,7 +7,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#111318">
   <meta name="color-scheme" content="dark">
-  <meta name="description" content="Гаражный учёт — автономное приложение: заказы, склад, закупки, справочники и курс USD. Данные хранятся локально в SQLite (OPFS).">
+  <meta name="description" content="Гаражный учёт — автономное приложение: заказы, склад, закупки, справочники, курс USD, зарплата и квитки. Данные хранятся локально в SQLite (OPFS).">
   <title>Гаражный учёт</title>
   <link rel="manifest" href="manifest.json">
   <link rel="icon" href="icons/icon-192.png" type="image/png">
@@ -51,7 +51,7 @@
           <small>локальная база · без интернета</small>
         </span>
       </div>
-      <span class="app-version">этап 1</span>
+      <span class="app-version">этап 2</span>
     </header>
 
     <main id="view" class="view" aria-live="polite"></main>
@@ -60,6 +60,7 @@
       <button class="tab" type="button" data-tab="orders"><span class="tab-icon">🚗</span><span>Заказы</span></button>
       <button class="tab" type="button" data-tab="stock"><span class="tab-icon">📦</span><span>Склад</span></button>
       <button class="tab" type="button" data-tab="purchases"><span class="tab-icon">🛒</span><span>Закупки</span></button>
+      <button class="tab" type="button" data-tab="money"><span class="tab-icon">💰</span><span>Деньги</span></button>
       <button class="tab" type="button" data-tab="prices"><span class="tab-icon">📚</span><span>Справочники</span></button>
       <button class="tab" type="button" data-tab="settings"><span class="tab-icon">⚙️</span><span>Настройки</span></button>
     </nav>

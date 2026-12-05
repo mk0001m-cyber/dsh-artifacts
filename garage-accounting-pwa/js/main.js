@@ -3,15 +3,17 @@ import { escHtml, errorText } from './format.js';
 import * as ordersView from './ui/orders.js';
 import * as stockView from './ui/stock.js';
 import * as purchasesView from './ui/purchases.js';
+import * as moneyView from './ui/money.js';
 import * as pricesView from './ui/prices.js';
 import * as settingsView from './ui/settings.js';
 
-const APP_VERSION = '1.0 · этап 1';
+const APP_VERSION = '1.1 · этап 2';
 
 const views = {
   orders: ordersView,
   stock: stockView,
   purchases: purchasesView,
+  money: moneyView,
   prices: pricesView,
   settings: settingsView
 };

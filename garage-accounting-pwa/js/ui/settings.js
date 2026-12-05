@@ -1,5 +1,5 @@
 import { call } from '../db.js';
-import { escHtml, dateRu, dateTimeRu, num, errorText } from '../format.js';
+import { escHtml, money, dateRu, dateTimeRu, num, errorText } from '../format.js';
 
 export async function render(root, app) {
   const settings = app.state.settings;
@@ -8,12 +8,14 @@ export async function render(root, app) {
   const rateDate = settings.usd_rate_date || '';
   const rates = app.state.rates || [];
   const shownRates = rates.slice(0, 30);
+  const carryFlag = String(settings.carry_uncovered_purchase || '0') === '1';
+  const carryValue = num(settings.purchase_carry, 0);
 
   root.innerHTML = `
     <div class="view-head">
       <div>
         <h2>Настройки</h2>
-        <p>Курс, аренда и резервная копия базы</p>
+        <p>Курс, аренда, перенос закупки и резервная копия</p>
       </div>
     </div>
 
@@ -24,8 +26,25 @@ export async function render(root, app) {
           <span>Аренда в месяц, ₽</span>
           <input id="set-rent" type="number" min="0" step="100" inputmode="decimal" value="${escHtml(String(rent))}">
         </label>
-        <div class="rate-note">По умолчанию 4000 ₽/мес. На этапе 1 значение только хранится — расчёт зарплаты будет на этапе 2.</div>
+        <div class="rate-note">По умолчанию 4000 ₽/мес. Используется в расчёте зарплаты: месяцы периода, которые ещё не оплачены.</div>
         <div style="margin-top:10px"><button class="btn btn-primary btn-block" id="save-rent" type="button">Сохранить аренду</button></div>
+      </section>
+
+      <section class="card">
+        <div class="card-title">Перенос закупки</div>
+        <label class="check-row" style="margin-top:0;padding-top:0;border-top:0">
+          <input type="checkbox" id="set-carry" ${carryFlag ? 'checked' : ''}>
+          Переносить непокрытую закупку
+        </label>
+        <div class="rate-note">
+          Если закупка за период больше суммы ремней, непокрытый остаток перейдёт на следующий расчёт
+          и будет вычтен из его ремней. Если выключено — остаток уходит в минус текущего периода.
+          ${
+            carryFlag
+              ? `Сейчас перенесено: <b>${money(carryValue)}</b>.`
+              : 'Сейчас перенос выключен.'
+          }
+        </div>
       </section>
 
       <section class="card">
@@ -85,9 +104,9 @@ export async function render(root, app) {
       <section class="card">
         <div class="card-title">О приложении</div>
         <div class="data-note" style="margin-top:0">
-          <b>Гаражный учёт · этап 1</b><br>
-          Заказы, склад со средневзвешенной ценой, закупки, справочники, настройки и история курса.
-          Зарплата, квитки, дашборд, ABC-анализ, архивация и отдельная мобильная форма — следующие этапы.<br><br>
+          <b>Гаражный учёт · этап 2</b><br>
+          Заказы, склад со средневзвешенной ценой, закупки, справочники, история курса, расчёт зарплаты и квитки.
+          Дашборд, ABC-анализ, архивация и отдельная мобильная форма — следующие этапы.<br><br>
           Технологии: SQLite (wa-sqlite, asyncify) в Web Worker, файл базы в OPFS, vanilla JS без фреймворков.
           Версия ${escHtml(app.version)}.
         </div>
@@ -98,6 +117,20 @@ export async function render(root, app) {
 
   const rentInput = root.querySelector('#set-rent');
   const rateInput = root.querySelector('#set-rate');
+  const carryInput = root.querySelector('#set-carry');
+
+  carryInput.addEventListener('change', async () => {
+    carryInput.disabled = true;
+    try {
+      const result = await call('settings.setCarryFlag', { value: carryInput.checked });
+      await app.refresh();
+      app.toast(result.value ? 'Перенос закупки включён' : 'Перенос закупки выключен');
+    } catch (e) {
+      carryInput.checked = !carryInput.checked;
+      carryInput.disabled = false;
+      app.toast(errorText(e), 'error');
+    }
+  });
 
   root.querySelector('#save-rent').addEventListener('click', async (event) => {
     const btn = event.currentTarget;

@@ -9,9 +9,19 @@
 import SQLiteESMFactory from '../vendor/wa-sqlite/dist/wa-sqlite-async.js';
 import * as SQLite from '../vendor/wa-sqlite/src/sqlite-api.js';
 import { OPFSAnyContextVFS } from '../vendor/wa-sqlite/src/OPFSAnyContextVFS.js';
-import { SCHEMA_VERSION, DEFAULT_SETTINGS, DDL } from './schema.js';
+import { SCHEMA_VERSION, DEFAULT_SETTINGS, DDL, DDL_V2 } from './schema.js';
 import { round2, num } from './money.js';
 import { foldName } from './names.js';
+import {
+  parseSalaryInputs,
+  computeSalary,
+  buildSlip,
+  fingerprint,
+  addDays,
+  monthsBetween,
+  dateRu,
+  SLIP_SCHEMA_VERSION
+} from './salary.js';
 
 const DB_DIR = 'garage-accounting';
 const DB_FILE = 'garage.db';
@@ -97,6 +107,21 @@ async function migrate() {
         todayISO(),
         Number(DEFAULT_SETTINGS.usd_rate) || 92
       ]);
+      await run('COMMIT');
+    } catch (e) {
+      try {
+        await run('ROLLBACK');
+      } catch (_) {
+        /* ignore */
+      }
+      throw e;
+    }
+  }
+  if (version < 2) {
+    await run('BEGIN');
+    try {
+      await run(DDL_V2);
+      await run('PRAGMA user_version = 2');
       await run('COMMIT');
     } catch (e) {
       try {
@@ -661,6 +686,354 @@ async function createPurchases(payload) {
 }
 
 /* ------------------------------------------------------------------ */
+/*  Зарплата и квитки (этап 2)                                        */
+/* ------------------------------------------------------------------ */
+
+async function getSalarySettings() {
+  const rentRaw = Number(await getSetting('rent_per_month', DEFAULT_SETTINGS.rent_per_month));
+  const rentPerMonth = !Number.isFinite(rentRaw) || rentRaw <= 0 ? 4000 : rentRaw;
+  const carryFlag = String(await getSetting('carry_uncovered_purchase', '0')) === '1';
+  const carryRaw = Number(await getSetting('purchase_carry', '0'));
+  const carryValue = carryFlag && Number.isFinite(carryRaw) && carryRaw > 0 ? carryRaw : 0;
+  return { rentPerMonth, carryFlag, carryValue };
+}
+
+async function getLastSalaryEnd() {
+  const row = await one('SELECT MAX(period_end) AS d FROM salary_calcs');
+  return row && row.d ? String(row.d) : null;
+}
+
+async function getEarliestDataDate() {
+  const order = await one('SELECT MIN(date) AS d FROM orders WHERE archived = 0');
+  const purchase = await one('SELECT MIN(date) AS d FROM purchases');
+  const a = order && order.d ? String(order.d) : null;
+  const b = purchase && purchase.d ? String(purchase.d) : null;
+  if (!a) return b;
+  if (!b) return a;
+  return a < b ? a : b;
+}
+
+async function getPaidRentMonths() {
+  const rows = await all('SELECT DISTINCT month FROM salary_rent_months');
+  return new Set(rows.map((r) => r.month));
+}
+
+/** Данные периода: заказы и закупки от start до последней даты. */
+async function gatherSalary() {
+  const lastEnd = await getLastSalaryEnd();
+  const start = lastEnd ? addDays(lastEnd, 1) : await getEarliestDataDate();
+  if (!start) return { empty: true, lastEnd };
+
+  const orderRows = await all(
+    `
+    SELECT o.id, o.date, o.auto, o.donor_sum,
+      COALESCE((SELECT SUM(w.cost) FROM order_works w WHERE w.order_id = o.id), 0) AS works_sum
+    FROM orders o
+    WHERE o.archived = 0 AND o.date >= ?
+    ORDER BY o.date, o.id
+  `,
+    [start]
+  );
+
+  const workRows = await all(
+    `
+    SELECT w.order_id, w.name, w.cost
+    FROM order_works w
+    JOIN orders o ON o.id = w.order_id
+    WHERE o.archived = 0 AND o.date >= ?
+  `,
+    [start]
+  );
+
+  const purchaseRows = await all(
+    `SELECT id, date, name, qty, price_usd, total_usd, rate
+     FROM purchases WHERE date >= ? ORDER BY date, id`,
+    [start]
+  );
+
+  if (!orderRows.length && !purchaseRows.length) return { empty: true, lastEnd };
+
+  let end = orderRows.length ? orderRows[orderRows.length - 1].date : null;
+  if (purchaseRows.length) {
+    const purchaseEnd = purchaseRows[purchaseRows.length - 1].date;
+    if (!end || purchaseEnd > end) end = purchaseEnd;
+  }
+  if (!end || end < start) end = start;
+
+  const remniByOrder = new Map();
+  for (const work of workRows) {
+    if (foldName(work.name) === 'ремни') {
+      remniByOrder.set(work.order_id, (remniByOrder.get(work.order_id) || 0) + Number(work.cost));
+    }
+  }
+
+  const orders = orderRows.map((o) => {
+    const workSum = round2(o.works_sum);
+    const remniSum = round2(remniByOrder.get(o.id) || 0);
+    const donorSum = round2(o.donor_sum);
+    return {
+      id: o.id,
+      date: o.date,
+      auto: o.auto,
+      workSum,
+      remniSum,
+      donorSum,
+      total: round2(workSum + donorSum)
+    };
+  });
+
+  const purchases = purchaseRows.map((p) => ({
+    id: p.id,
+    date: p.date,
+    name: p.name,
+    qty: Number(p.qty),
+    price_usd: Number(p.price_usd),
+    total_usd: Number(p.total_usd),
+    rate: Number(p.rate),
+    fullRub: round2(Number(p.total_usd) * Number(p.rate))
+  }));
+
+  return {
+    empty: false,
+    lastEnd,
+    start,
+    end,
+    orders,
+    purchases,
+    periodMonths: monthsBetween(start, end)
+  };
+}
+
+function salaryMeta(g, calc, inputs) {
+  return {
+    period: `${dateRu(g.start)} - ${dateRu(g.end)}`,
+    periodMonths: g.periodMonths,
+    rentMonths: calc.rentMonths,
+    extraSkipped: calc.extraSkipped,
+    invalidMonths: inputs.invalidMonths,
+    carryIn: calc.carryIn,
+    carryOut: calc.carryOut,
+    orderCount: g.orders.length,
+    purchaseCount: g.purchases.length,
+    fingerprint: fingerprint(g, calc)
+  };
+}
+
+async function salaryPreview(extraMonthsRaw, paidRaw) {
+  const g = await gatherSalary();
+  if (g.empty) return { empty: true, lastCalcDate: g.lastEnd || null };
+
+  const inputs = parseSalaryInputs(extraMonthsRaw, paidRaw);
+  const cfg = await getSalarySettings();
+  const paidMonths = await getPaidRentMonths();
+  const calc = computeSalary(g, inputs.extraMonths, inputs.paidAmount, paidMonths, cfg);
+  const slip = buildSlip(g, calc);
+  slip.live = true;
+  return { empty: false, slip, meta: salaryMeta(g, calc, inputs) };
+}
+
+async function salaryCommit(extraMonthsRaw, paidRaw, expectedFingerprint) {
+  return tx(async () => {
+    const g = await gatherSalary();
+    if (g.empty) return { ok: false, reason: 'empty', lastCalcDate: g.lastEnd || null };
+
+    const inputs = parseSalaryInputs(extraMonthsRaw, paidRaw);
+    const cfg = await getSalarySettings();
+    const paidMonths = await getPaidRentMonths();
+    const calc = computeSalary(g, inputs.extraMonths, inputs.paidAmount, paidMonths, cfg);
+    const fresh = fingerprint(g, calc);
+    const meta = salaryMeta(g, calc, inputs);
+    const slip = buildSlip(g, calc);
+
+    // Данные изменились, пока висел предпросмотр: не пишем молча другое число.
+    if (expectedFingerprint && expectedFingerprint !== fresh) {
+      slip.live = true;
+      return { ok: false, reason: 'changed', slip, meta };
+    }
+
+    const createdAt = new Date().toISOString();
+    await run(
+      `INSERT INTO salary_calcs(
+         period_start, period_end, remni, other_works, donor_total, purchase_period,
+         carry_in, purchase_full, share_j, accrued, rent_amount, rent_per_month,
+         paid_amount, total_final, carry_out, order_count, purchase_count,
+         schema_version, slip_json, created_at
+       ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        g.start,
+        g.end,
+        calc.remniTotal,
+        calc.otherWorks,
+        calc.donorTotal,
+        calc.purchasePeriod,
+        calc.carryIn,
+        calc.purchaseFull,
+        calc.shareJ,
+        calc.accrued,
+        calc.rentAmount,
+        calc.rentPerMonth,
+        calc.paidAmount,
+        calc.totalFinal,
+        calc.carryOut,
+        g.orders.length,
+        g.purchases.length,
+        SLIP_SCHEMA_VERSION,
+        JSON.stringify(slip),
+        createdAt
+      ]
+    );
+    const id = Number(await scalar('SELECT last_insert_rowid() AS id'));
+    for (const month of calc.rentMonths) {
+      await run('INSERT INTO salary_rent_months(calc_id, month) VALUES(?, ?)', [id, month]);
+    }
+    await setSetting('purchase_carry', String(calc.carryOut));
+
+    return {
+      ok: true,
+      id,
+      period: slip.period,
+      totalFinal: calc.totalFinal,
+      accrued: calc.accrued,
+      rentAmount: calc.rentAmount,
+      paidAmount: calc.paidAmount,
+      remniTotal: calc.remniTotal,
+      purchaseFull: calc.purchaseFull,
+      shareJ: calc.shareJ,
+      carryOut: calc.carryOut,
+      extraSkipped: calc.extraSkipped
+    };
+  });
+}
+
+async function salaryUndo() {
+  return tx(async () => {
+    const last = await one('SELECT * FROM salary_calcs ORDER BY id DESC LIMIT 1');
+    if (!last) throw new Error('Расчётов ещё нет — отменять нечего');
+    const cfg = await getSalarySettings();
+    // Возвращаем перенос, который был на входе этого расчёта.
+    await setSetting('purchase_carry', cfg.carryFlag ? String(Number(last.carry_in) || 0) : '0');
+    await run('DELETE FROM salary_calcs WHERE id = ?', [last.id]);
+    return {
+      id: last.id,
+      period: `${dateRu(last.period_start)} - ${dateRu(last.period_end)}`,
+      totalFinal: Number(last.total_final) || 0
+    };
+  });
+}
+
+async function listReceipts() {
+  const rows = await all(`
+    SELECT id, period_start, period_end, total_final, accrued, rent_amount, paid_amount,
+           order_count, purchase_count, carry_in, carry_out, created_at, schema_version
+    FROM salary_calcs
+    ORDER BY id DESC
+  `);
+  return rows.map((r) => ({
+    id: r.id,
+    period: `${dateRu(r.period_start)} - ${dateRu(r.period_end)}`,
+    period_start: r.period_start,
+    period_end: r.period_end,
+    total_final: Number(r.total_final) || 0,
+    accrued: Number(r.accrued) || 0,
+    rent_amount: Number(r.rent_amount) || 0,
+    paid_amount: Number(r.paid_amount) || 0,
+    order_count: Number(r.order_count) || 0,
+    purchase_count: Number(r.purchase_count) || 0,
+    carry_in: Number(r.carry_in) || 0,
+    carry_out: Number(r.carry_out) || 0,
+    created_at: r.created_at,
+    schema_version: Number(r.schema_version) || 0
+  }));
+}
+
+/** Приведение квитка любой версии к схеме 3 (как normalizeSlip в Code.gs). */
+function normalizeSlip(input) {
+  const d = input && typeof input === 'object' ? input : {};
+  const n = (v) => {
+    const x = Number(v);
+    return Number.isFinite(x) ? x : 0;
+  };
+
+  if (d.schema == null) {
+    if (d.purchaseFull == null) d.purchaseFull = n(d.purchaseTotal) * 2;
+    if (d.shareJ == null) d.shareJ = n(d.patronShare != null ? d.patronShare : d.jAmount);
+    if (d.accrued == null) d.accrued = n(d.subtotal);
+    if (d.totalFinal == null) d.totalFinal = n(d.calcTotal != null ? d.calcTotal : d.remaining);
+    d.schema = 2;
+  }
+
+  d.tooNew = Number(d.schema) > SLIP_SCHEMA_VERSION;
+  d.remniRevenue = n(d.remniRevenue);
+  d.purchaseFull = n(d.purchaseFull);
+  d.purchasePeriod = d.purchasePeriod != null ? n(d.purchasePeriod) : d.purchaseFull;
+  d.carryIn = n(d.carryIn);
+  d.carryOut = n(d.carryOut);
+  d.hasPurchase = d.hasPurchase != null ? !!d.hasPurchase : d.purchaseFull > 0;
+  d.shareJ = n(d.shareJ);
+  d.jAmount = d.shareJ;
+  d.worksTotal = n(d.worksTotal);
+  d.donorTotal = n(d.donorTotal);
+  d.accrued = n(d.accrued);
+  d.subtotal = d.accrued;
+  d.rentAmount = n(d.rentAmount);
+  d.rentPerMonth = n(d.rentPerMonth);
+  d.paidAmount = n(d.paidAmount);
+  d.totalFinal = n(d.totalFinal);
+  d.calcTotal = d.totalFinal;
+  d.remaining = d.totalFinal;
+  d.orders = Array.isArray(d.orders) ? d.orders : [];
+  d.purchases = Array.isArray(d.purchases) ? d.purchases : [];
+  d.rentMonths = Array.isArray(d.rentMonths) ? d.rentMonths : [];
+  d.orderCount = d.orderCount != null ? n(d.orderCount) : d.orders.length;
+  if (d.ordersTotal == null) {
+    d.ordersTotal = d.orders.reduce((sum, o) => sum + n(o.total), 0);
+  }
+  d.purchases.forEach((p) => {
+    if (p.totalRub == null) p.totalRub = n(p.myShare) * 2;
+  });
+  return d;
+}
+
+async function getReceipt(id) {
+  const row = await one(
+    'SELECT id, slip_json, created_at, schema_version FROM salary_calcs WHERE id = ?',
+    [id]
+  );
+  if (!row) throw new Error('Квиток не найден');
+
+  let slip;
+  try {
+    slip = normalizeSlip(JSON.parse(row.slip_json));
+  } catch (e) {
+    throw new Error('Данные квитка повреждены');
+  }
+
+  const prevRow = await one(
+    'SELECT slip_json FROM salary_calcs WHERE id < ? ORDER BY id DESC LIMIT 1',
+    [id]
+  );
+  if (prevRow) {
+    try {
+      const prev = normalizeSlip(JSON.parse(prevRow.slip_json));
+      slip.prev = { period: prev.period, totalFinal: prev.totalFinal };
+    } catch (_) {
+      /* предыдущий квиток битый — текущий всё равно показываем */
+    }
+  }
+
+  return { id: row.id, created_at: row.created_at, slip };
+}
+
+async function setCarryFlag(value) {
+  const on = !!value;
+  await tx(async () => {
+    await setSetting('carry_uncovered_purchase', on ? '1' : '0');
+    if (!on) await setSetting('purchase_carry', '0');
+  });
+  return { value: on };
+}
+
+/* ------------------------------------------------------------------ */
 /*  Прайсы                                                            */
 /* ------------------------------------------------------------------ */
 
@@ -853,8 +1226,22 @@ async function bootstrap() {
   const purchases = await listPurchases();
   const patrons = await listPatrons();
   const works = await listWorks();
+  const lastSalaryRow = await one(
+    'SELECT id, period_start, period_end, total_final, created_at, carry_out FROM salary_calcs ORDER BY id DESC LIMIT 1'
+  );
+  const salary = lastSalaryRow
+    ? {
+        id: lastSalaryRow.id,
+        period: `${dateRu(lastSalaryRow.period_start)} - ${dateRu(lastSalaryRow.period_end)}`,
+        period_start: lastSalaryRow.period_start,
+        period_end: lastSalaryRow.period_end,
+        total_final: Number(lastSalaryRow.total_final) || 0,
+        created_at: lastSalaryRow.created_at,
+        carry_out: Number(lastSalaryRow.carry_out) || 0
+      }
+    : null;
   const version = Number(await scalar('PRAGMA user_version')) || 0;
-  return { settings, rates, orders, stock, purchases, patrons, works, version, dbPath: DB_PATH };
+  return { settings, rates, orders, stock, purchases, patrons, works, salary, version, dbPath: DB_PATH };
 }
 
 /* ------------------------------------------------------------------ */
@@ -877,6 +1264,13 @@ const handlers = {
   'purchases.list': () => listPurchases(),
   'purchases.create': (p) => createPurchases(p),
 
+  'salary.preview': (p) => salaryPreview(p && p.extraMonths, p && p.paid),
+  'salary.commit': (p) =>
+    salaryCommit(p && p.extraMonths, p && p.paid, p && p.fingerprint),
+  'salary.undo': () => salaryUndo(),
+  'salary.receipts': () => listReceipts(),
+  'salary.receipt': (p) => getReceipt(Number(p && p.id)),
+
   'prices.patrons.list': () => listPatrons(),
   'prices.patrons.upsert': (p) => upsertPatron(p),
   'prices.patrons.remove': (p) => removePatron(Number(p && p.id)),
@@ -887,6 +1281,7 @@ const handlers = {
   'settings.rates': () => listRates(),
   'settings.setRent': (p) => setRent(p && p.value),
   'settings.setRate': (p) => setUsdRate(p && p.value),
+  'settings.setCarryFlag': (p) => setCarryFlag(p && p.value),
 
   'backup.export': () => exportDb(),
   'backup.import': (p) => importDb(p && p.buffer)

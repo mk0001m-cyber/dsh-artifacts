@@ -5,15 +5,16 @@
  * (см. db-worker.js), иначе ON DELETE CASCADE не сработает.
  */
 
-export const SCHEMA_VERSION = 1;
+export const SCHEMA_VERSION = 2;
 
 export const DEFAULT_SETTINGS = {
   rent_per_month: '4000',
   usd_rate: '92',
   usd_rate_date: '',
-  // Флаг переноса непокрытой закупки. На этапе 1 только хранится:
-  // его будет использовать расчёт зарплаты (этап 2).
-  carry_uncovered_purchase: '0'
+  // Флаг переноса непокрытой закупки (этап 2).
+  carry_uncovered_purchase: '0',
+  // Непокрытый остаток закупки, перенесённый на следующий расчёт.
+  purchase_carry: '0'
 };
 
 export const DDL = `
@@ -96,4 +97,44 @@ CREATE INDEX IF NOT EXISTS ix_order_works_order ON order_works(order_id);
 CREATE INDEX IF NOT EXISTS ix_order_items_order ON order_items(order_id);
 CREATE INDEX IF NOT EXISTS ix_orders_date ON orders(date);
 CREATE INDEX IF NOT EXISTS ix_purchases_date ON purchases(date);
+`;
+
+/**
+ * Миграция v1 → v2: зарплата и квитки.
+ * slip_json хранит полный квиток схемы 3; отдельные поля — для списка и фильтров.
+ */
+export const DDL_V2 = `
+CREATE TABLE IF NOT EXISTS salary_calcs (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  period_start TEXT NOT NULL,
+  period_end TEXT NOT NULL,
+  remni REAL NOT NULL DEFAULT 0,
+  other_works REAL NOT NULL DEFAULT 0,
+  donor_total REAL NOT NULL DEFAULT 0,
+  purchase_period REAL NOT NULL DEFAULT 0,
+  carry_in REAL NOT NULL DEFAULT 0,
+  purchase_full REAL NOT NULL DEFAULT 0,
+  share_j REAL NOT NULL DEFAULT 0,
+  accrued REAL NOT NULL DEFAULT 0,
+  rent_amount REAL NOT NULL DEFAULT 0,
+  rent_per_month REAL NOT NULL DEFAULT 0,
+  paid_amount REAL NOT NULL DEFAULT 0,
+  total_final REAL NOT NULL DEFAULT 0,
+  carry_out REAL NOT NULL DEFAULT 0,
+  order_count INTEGER NOT NULL DEFAULT 0,
+  purchase_count INTEGER NOT NULL DEFAULT 0,
+  schema_version INTEGER NOT NULL DEFAULT 3,
+  slip_json TEXT NOT NULL,
+  created_at TEXT DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS salary_rent_months (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  calc_id INTEGER NOT NULL REFERENCES salary_calcs(id) ON DELETE CASCADE,
+  month TEXT NOT NULL,
+  UNIQUE(calc_id, month)
+);
+
+CREATE INDEX IF NOT EXISTS ix_salary_calcs_end ON salary_calcs(period_end);
+CREATE INDEX IF NOT EXISTS ix_salary_rent_month ON salary_rent_months(month);
 `;

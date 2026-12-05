@@ -1,0 +1,691 @@
+import { call } from '../db.js';
+import {
+  escHtml,
+  money,
+  num,
+  dateRu,
+  dateTimeRu,
+  errorText
+} from '../format.js';
+
+export async function render(root, app) {
+  const last = app.state.salary;
+  root.innerHTML = `
+    <div class="view-head">
+      <div>
+        <h2>Деньги</h2>
+        <p>${
+          last
+            ? `Последний расчёт: ${escHtml(last.period)} · ${money(last.total_final)}`
+            : 'Расчётов ещё не было'
+        }</p>
+      </div>
+      <button class="btn btn-ghost" id="money-refresh" type="button">Обновить</button>
+    </div>
+    <div class="segmented" id="money-seg" role="tablist">
+      <button class="seg-btn active" type="button" data-seg="salary" role="tab">Расчёт</button>
+      <button class="seg-btn" type="button" data-seg="receipts" role="tab">Квитки</button>
+    </div>
+    <div id="money-body"></div>
+  `;
+
+  const body = root.querySelector('#money-body');
+  const segRoot = root.querySelector('#money-seg');
+
+  root.querySelector('#money-refresh').addEventListener('click', async (e) => {
+    const btn = e.currentTarget;
+    btn.disabled = true;
+    try {
+      await app.refresh();
+    } finally {
+      btn.disabled = false;
+    }
+  });
+
+  segRoot.addEventListener('click', async (e) => {
+    const btn = e.target.closest('[data-seg]');
+    if (!btn) return;
+    const seg = btn.dataset.seg;
+    if (!seg) return;
+    segRoot.querySelectorAll('[data-seg]').forEach((b) => {
+      b.classList.toggle('active', b.dataset.seg === seg);
+    });
+    await showSegment(seg, body, app);
+  });
+
+  await showSegment('salary', body, app);
+}
+
+async function showSegment(seg, body, app) {
+  body.innerHTML = '';
+  if (seg === 'receipts') await renderReceipts(body, app);
+  else await renderSalary(body, app);
+}
+
+/* ------------------------------------------------------------------ */
+/*  Расчёт зарплаты                                                   */
+/* ------------------------------------------------------------------ */
+
+async function renderSalary(body, app) {
+  const last = app.state.salary;
+  body.innerHTML = `
+    <div class="card">
+      <div class="card-title">Ввод для расчёта</div>
+      <div class="grid-2">
+        <label class="field">
+          <span>Дополнительные месяцы аренды</span>
+          <input id="sal-extra" type="text" autocomplete="off"
+                 placeholder="например: октябрь 2026, ноябрь 2026">
+        </label>
+        <label class="field">
+          <span>Уже выплачено (аванс), ₽</span>
+          <input id="sal-paid" type="text" inputmode="decimal" autocomplete="off" placeholder="0">
+        </label>
+      </div>
+      <div class="rate-note" id="sal-hint">
+        Через запятую. Пусто — начислится только аренда за месяцы периода.
+      </div>
+      <div class="row" style="margin-top:10px">
+        <button class="btn btn-ghost" id="sal-recalc" type="button">Пересчитать</button>
+        <span class="spacer"></span>
+        <span class="small muted" id="sal-period"></span>
+      </div>
+    </div>
+
+    <div id="sal-preview"></div>
+
+    <div class="form-actions">
+      <button class="btn btn-danger" id="sal-undo" type="button" ${last ? '' : 'disabled'}>
+        Отменить последний расчёт
+      </button>
+      <button class="btn btn-primary" id="sal-commit" type="button" disabled>
+        Зафиксировать расчёт
+      </button>
+    </div>
+  `;
+
+  const extra = body.querySelector('#sal-extra');
+  const paid = body.querySelector('#sal-paid');
+  const hint = body.querySelector('#sal-hint');
+  const periodEl = body.querySelector('#sal-period');
+  const previewEl = body.querySelector('#sal-preview');
+  const recalcBtn = body.querySelector('#sal-recalc');
+  const commitBtn = body.querySelector('#sal-commit');
+  const undoBtn = body.querySelector('#sal-undo');
+
+  let fingerprint = null;
+  let busy = false;
+
+  function setBusy(state, label) {
+    busy = state;
+    recalcBtn.disabled = state;
+    commitBtn.disabled = state || !fingerprint;
+    if (label) commitBtn.textContent = label;
+  }
+
+  function markStale() {
+    fingerprint = null;
+    commitBtn.disabled = true;
+    commitBtn.textContent = 'Зафиксировать расчёт';
+    hint.textContent = 'Поля изменены — нажмите «Пересчитать», чтобы обновить цифры.';
+  }
+
+  function renderEmpty(res) {
+    fingerprint = null;
+    commitBtn.disabled = true;
+    periodEl.textContent = 'новых данных нет';
+    previewEl.innerHTML = `
+      <div class="empty">
+        <b>Нет новых заказов и закупок</b>
+        ${
+          res.lastCalcDate
+            ? `Последний расчёт по ${escHtml(dateRu(res.lastCalcDate))}. Добавьте новые заказы или закупки.`
+            : 'Добавьте заказы или закупки — расчёт появится здесь.'
+        }
+      </div>`;
+  }
+
+  function renderPreview(res) {
+    const d = res.slip;
+    const m = res.meta;
+    fingerprint = m.fingerprint;
+    periodEl.textContent = m.period;
+
+    let notes = '';
+    if (m.invalidMonths && m.invalidMonths.length) {
+      notes += `<div class="note warn">⚠️ Не распознаны месяцы: <b>${m.invalidMonths
+        .map(escHtml)
+        .join(', ')}</b>. Формат: «сентябрь 2026». В расчёт они не вошли.</div>`;
+    }
+    if (m.extraSkipped && m.extraSkipped.length) {
+      notes += `<div class="note info">Уже учтённые ранее месяцы пропущены: <b>${m.extraSkipped
+        .map(escHtml)
+        .join(', ')}</b>.</div>`;
+    }
+    if (m.carryIn > 0) {
+      notes += `<div class="note info">↩️ К закупке периода добавлен перенос с прошлого расчёта: <b>${money(
+        m.carryIn
+      )}</b>.</div>`;
+    }
+    if (m.carryOut > 0) {
+      notes += `<div class="note warn">↪️ Закупка больше суммы ремней. Непокрытый остаток <b>${money(
+        m.carryOut
+      )}</b> перейдёт на следующий расчёт.</div>`;
+    }
+    if (d.accrued < 0) {
+      notes += `<div class="note warn">⚠️ Начислено отрицательное: закупка за период больше, чем заработано. Проверьте, все ли заказы внесены.</div>`;
+    }
+
+    const withheld = num(d.rentAmount) + num(d.paidAmount);
+    const formula = [
+      row('Ремни', 'Сумма работ «Ремни» за период', money(d.remniRevenue)),
+      d.hasPurchase
+        ? row('Закупка патронов, 100%', 'Не делится; включает перенос', '−' + money(d.purchaseFull), 'minus')
+        : row('Закупки не было', 'Закупка = 0, ремни всё равно участвуют', money(0)),
+      row(
+        d.hasPurchase ? 'Доля с ремней' : 'Доля с ремней (50%)',
+        d.hasPurchase ? '(Ремни − Закупка) ÷ 2' : '50% от ремней',
+        (d.shareJ >= 0 ? '+' : '−') + money(Math.abs(d.shareJ)),
+        d.shareJ >= 0 ? 'plus' : 'minus'
+      ),
+      row('Работы, кроме «Ремни»', 'Все прочие работы периода', '+' + money(d.worksTotal), 'plus'),
+      d.donorTotal ? row('Доноры', 'Сумма донорских строк', '+' + money(d.donorTotal), 'plus') : '',
+      row('Начислено', 'Работы + доноры + доля с ремней', money(d.accrued), 'sum'),
+      d.rentAmount > 0
+        ? row(
+            'Аренда гаража',
+            `${d.rentMonths.length} мес × ${money(d.rentPerMonth)}`,
+            '−' + money(d.rentAmount),
+            'minus'
+          )
+        : '',
+      d.paidAmount > 0 ? row('Выплачено (аванс)', 'Вычитается из начисленного', '−' + money(d.paidAmount), 'minus') : '',
+      row('К выплате', 'Начислено − аренда − аванс', money(d.totalFinal), 'final')
+    ]
+      .filter(Boolean)
+      .join('');
+
+    const rentChips = d.rentMonths.length
+      ? `<div class="month-chips">${d.rentMonths
+          .map((x) => `<span class="month-chip">${escHtml(x)}</span>`)
+          .join('')}</div>`
+      : '';
+
+    const orders = d.orders.length
+      ? `<div class="section-title" style="margin-top:16px">Заказы периода</div>
+         <div class="table-wrap"><table class="calc-table">
+           <thead><tr><th>Дата</th><th>Авто</th><th class="num">Работы</th><th class="num">Доноры</th><th class="num">Итого</th></tr></thead>
+           <tbody>${d.orders
+             .map(
+               (o) =>
+                 `<tr><td class="nowrap">${escHtml(o.date)}</td><td>${escHtml(o.auto)}</td>` +
+                 `<td class="num">${money(o.workSum)}</td>` +
+                 `<td class="num">${o.donorSum ? money(o.donorSum) : '—'}</td>` +
+                 `<td class="num">${money(o.total)}</td></tr>`
+             )
+             .join('')}</tbody>
+           <tfoot><tr><td colspan="4">Сумма строк</td><td class="num">${money(d.ordersTotal)}</td></tr></tfoot>
+         </table></div>
+         <div class="rate-note">🔩 Ремни ${money(d.remniRevenue)} учтены отдельно в доле и в таблицу не входят.</div>`
+      : '';
+
+    const purchases = d.purchases.length
+      ? `<div class="section-title" style="margin-top:16px">Закупки периода (100%)</div>
+         <div class="table-wrap"><table class="calc-table">
+           <thead><tr><th>Дата</th><th>Позиция</th><th class="num">Кол-во</th><th class="num">Сумма, ₽</th></tr></thead>
+           <tbody>${d.purchases
+             .map(
+               (p) =>
+                 `<tr><td class="nowrap">${escHtml(p.date)}</td><td>${escHtml(p.name)}</td>` +
+                 `<td class="num">${escHtml(p.qty)} шт.</td><td class="num">${money(p.totalRub)}</td></tr>`
+             )
+             .join('')}</tbody>
+         </table></div>`
+      : '';
+
+    previewEl.innerHTML = `
+      ${notes}
+      <div class="kpi-row">
+        <div class="kpi plus"><div class="l">Начислено</div><div class="v">${money(d.accrued)}</div></div>
+        <div class="kpi minus"><div class="l">Удержано</div><div class="v">${money(withheld)}</div></div>
+        <div class="kpi total"><div class="l">К выплате</div><div class="v">${money(d.totalFinal)}</div></div>
+      </div>
+      <div class="card formula-card">
+        <div class="formula-list">${formula}</div>
+        ${rentChips}
+      </div>
+      ${orders}
+      ${purchases}
+      <div class="note info">Пока ничего не записано. «Зафиксировать» сохранит расчёт и квиток; заказы, склад и закупки не изменятся.</div>
+    `;
+
+    setBusy(false, 'Зафиксировать расчёт');
+    commitBtn.disabled = false;
+  }
+
+  async function recalc() {
+    if (busy) return;
+    fingerprint = null;
+    commitBtn.disabled = true;
+    hint.textContent = 'Считаем…';
+    previewEl.innerHTML = `<div class="empty"><div class="spinner"></div>Расчёт…</div>`;
+    try {
+      const res = await call('salary.preview', {
+        extraMonths: extra.value,
+        paid: paid.value
+      });
+      if (res.empty) {
+        renderEmpty(res);
+        hint.textContent = 'Через запятую. Пусто — только аренда за месяцы периода.';
+        return;
+      }
+      renderPreview(res);
+      hint.textContent = 'Пусто — начислится только аренда за месяцы периода.';
+    } catch (e) {
+      previewEl.innerHTML = `<div class="note err">${escHtml(errorText(e))}</div>`;
+      periodEl.textContent = 'ошибка';
+      hint.textContent = 'Проверьте ввод и нажмите «Пересчитать».';
+    }
+  }
+
+  async function commit() {
+    if (busy || !fingerprint) return;
+    setBusy(true, 'Записываем…');
+    try {
+      const res = await call('salary.commit', {
+        extraMonths: extra.value,
+        paid: paid.value,
+        fingerprint
+      });
+      if (res.ok) {
+        app.toast(`Расчёт зафиксирован: ${money(res.totalFinal)}`);
+        await app.refresh();
+        return;
+      }
+      if (res.reason === 'changed') {
+        renderPreview(res);
+        previewEl.insertAdjacentHTML(
+          'afterbegin',
+          '<div class="note warn">⚠️ Пока был открыт расчёт, данные изменились — цифры пересобраны. Проверьте и нажмите «Зафиксировать» ещё раз.</div>'
+        );
+        app.toast('Данные изменились — проверьте новый расчёт', 'warn');
+        return;
+      }
+      renderEmpty(res);
+      setBusy(false, 'Зафиксировать расчёт');
+      return;
+    } catch (e) {
+      app.toast(errorText(e), 'error');
+      setBusy(false, 'Зафиксировать расчёт');
+    }
+  }
+
+  async function undo() {
+    if (!app.state.salary) return;
+    const lastCalc = app.state.salary;
+    const ok = await app.confirm(
+      'Отменить последний расчёт?',
+      `${lastCalc.period} · ${money(lastCalc.total_final)}\nБудут удалены расчёт, месяцы аренды и квиток. Заказы, склад и закупки не изменятся.`,
+      { confirmLabel: 'Отменить расчёт', danger: true }
+    );
+    if (!ok) return;
+    undoBtn.disabled = true;
+    try {
+      const res = await call('salary.undo');
+      await app.refresh();
+      app.toast(`Расчёт «${res.period}» отменён`);
+    } catch (e) {
+      undoBtn.disabled = false;
+      app.toast(errorText(e), 'error');
+    }
+  }
+
+  [extra, paid].forEach((el) => {
+    el.addEventListener('input', markStale);
+    el.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        recalc();
+      }
+    });
+  });
+  recalcBtn.addEventListener('click', recalc);
+  commitBtn.addEventListener('click', commit);
+  undoBtn.addEventListener('click', undo);
+
+  await recalc();
+}
+
+function row(label, detail, value, cls = '') {
+  return `<div class="formula-row ${cls}">
+    <div>
+      <div class="formula-label">${escHtml(label)}</div>
+      ${detail ? `<div class="formula-detail">${escHtml(detail)}</div>` : ''}
+    </div>
+    <div class="formula-value">${value}</div>
+  </div>`;
+}
+
+/* ------------------------------------------------------------------ */
+/*  Список и просмотр квитков                                         */
+/* ------------------------------------------------------------------ */
+
+async function renderReceipts(body, app) {
+  body.innerHTML = `<div class="empty"><div class="spinner"></div>Загружаем квитки…</div>`;
+  let receipts;
+  try {
+    receipts = await call('salary.receipts');
+  } catch (e) {
+    body.innerHTML = `<div class="note err">${escHtml(errorText(e))}</div>`;
+    return;
+  }
+
+  if (!receipts.length) {
+    body.innerHTML = `
+      <div class="empty">
+        <b>Квитков пока нет</b>
+        Сначала зафиксируйте расчёт зарплаты — квиток сохранится автоматически.
+      </div>`;
+    return;
+  }
+
+  body.innerHTML = `<div class="receipt-list">${receipts
+    .map(
+      (r) => `
+      <article class="receipt-card" data-id="${r.id}">
+        <div class="receipt-info">
+          <div class="receipt-period">${escHtml(r.period)}</div>
+          <div class="receipt-meta">
+            ${escHtml(dateTimeRu(r.created_at))} · заказов: ${r.order_count}
+            ${r.carry_out > 0 ? ` · перенос: ${money(r.carry_out)}` : ''}
+          </div>
+        </div>
+        <div class="receipt-total">${money(r.total_final)}</div>
+        <button class="btn btn-ghost btn-sm" type="button" data-open="${r.id}">Открыть</button>
+      </article>`
+    )
+    .join('')}</div>`;
+
+  const list = body.querySelector('.receipt-list');
+  list.addEventListener('click', async (event) => {
+    const btn = event.target.closest('[data-open]');
+    if (!btn) return;
+    try {
+      await openReceipt(app, Number(btn.dataset.open));
+    } catch (e) {
+      app.toast(errorText(e), 'error');
+    }
+  });
+}
+
+async function openReceipt(app, id) {
+  const data = await call('salary.receipt', { id });
+  const slip = data.slip;
+  const body = document.createElement('div');
+  body.className = 'receipt-view';
+  body.innerHTML = receiptHtml(slip, data.created_at);
+
+  let modal = null;
+  modal = app.modal({
+    title: 'Квиток зарплаты',
+    subtitle: slip.period,
+    body,
+    wide: true,
+    actions: [
+      { label: 'Печать', className: 'btn-ghost', onClick: () => printReceipt(slip) },
+      { label: 'Поделиться', className: 'btn-ghost', onClick: () => shareReceipt(app, slip) },
+      { label: 'На почту', className: 'btn-ghost', onClick: () => mailReceipt(slip) },
+      { label: 'Закрыть', className: 'btn-primary', onClick: () => modal && modal.close() }
+    ]
+  });
+}
+
+function receiptHtml(slip, createdAt) {
+  const withheld = num(slip.rentAmount) + num(slip.paidAmount);
+  const notes = slip.tooNew
+    ? '<div class="note err">Квиток создан более новой версией приложения — обновите приложение.</div>'
+    : '';
+
+  const formula = [
+    row('Ремни', 'Сумма работ «Ремни» за период', money(slip.remniRevenue)),
+    slip.hasPurchase
+      ? row('Закупка патронов, 100%', 'Не делится; включает перенос', '−' + money(slip.purchaseFull), 'minus')
+      : row('Закупки не было', 'Закупка = 0, ремни всё равно участвуют', money(0)),
+    row(
+      slip.hasPurchase ? 'Доля с ремней' : 'Доля с ремней (50%)',
+      slip.hasPurchase ? '(Ремни − Закупка) ÷ 2' : '50% от ремней',
+      (slip.shareJ >= 0 ? '+' : '−') + money(Math.abs(slip.shareJ)),
+      slip.shareJ >= 0 ? 'plus' : 'minus'
+    ),
+    row('Работы, кроме «Ремни»', 'Все прочие работы периода', '+' + money(slip.worksTotal), 'plus'),
+    slip.donorTotal ? row('Доноры', 'Сумма донорских строк', '+' + money(slip.donorTotal), 'plus') : '',
+    row('Начислено', 'Работы + доноры + доля с ремней', money(slip.accrued), 'sum'),
+    slip.rentAmount > 0
+      ? row(
+          'Аренда гаража',
+          `${slip.rentMonths.length} мес × ${money(slip.rentPerMonth)}`,
+          '−' + money(slip.rentAmount),
+          'minus'
+        )
+      : '',
+    slip.paidAmount > 0 ? row('Выплачено (аванс)', 'Вычитается из начисленного', '−' + money(slip.paidAmount), 'minus') : '',
+    row('К выплате', 'Начислено − аренда − аванс', money(slip.totalFinal), 'final')
+  ]
+    .filter(Boolean)
+    .join('');
+
+  const rentChips = slip.rentMonths.length
+    ? `<div class="month-chips">${slip.rentMonths
+        .map((x) => `<span class="month-chip">${escHtml(x)}</span>`)
+        .join('')}</div>`
+    : '';
+
+  const orders = slip.orders.length
+    ? `<div class="section-title" style="margin-top:16px">Заказы периода</div>
+       <div class="table-wrap"><table class="calc-table">
+         <thead><tr><th>Дата</th><th>Авто</th><th class="num">Работы</th><th class="num">Доноры</th><th class="num">Итого</th></tr></thead>
+         <tbody>${slip.orders
+           .map(
+             (o) =>
+               `<tr><td class="nowrap">${escHtml(o.date)}</td><td>${escHtml(o.auto)}</td>` +
+               `<td class="num">${money(o.workSum)}</td>` +
+               `<td class="num">${o.donorSum ? money(o.donorSum) : '—'}</td>` +
+               `<td class="num">${money(o.total)}</td></tr>`
+           )
+           .join('')}</tbody>
+         <tfoot><tr><td colspan="4">Сумма строк</td><td class="num">${money(slip.ordersTotal)}</td></tr></tfoot>
+       </table></div>`
+    : '';
+
+  const purchases = slip.purchases.length
+    ? `<div class="section-title" style="margin-top:16px">Закупки периода (100%)</div>
+       <div class="table-wrap"><table class="calc-table">
+         <thead><tr><th>Дата</th><th>Позиция</th><th class="num">Кол-во</th><th class="num">Сумма, ₽</th></tr></thead>
+         <tbody>${slip.purchases
+           .map(
+             (p) =>
+               `<tr><td class="nowrap">${escHtml(p.date)}</td><td>${escHtml(p.name)}</td>` +
+               `<td class="num">${escHtml(p.qty)} шт.</td><td class="num">${money(p.totalRub)}</td></tr>`
+           )
+           .join('')}</tbody>
+       </table></div>`
+    : '';
+
+  const prev = slip.prev
+    ? `<div class="note info">Прошлый период: ${escHtml(slip.prev.period)} — ${money(slip.prev.totalFinal)}.</div>`
+    : '';
+
+  return `
+    ${notes}
+    <div class="rate-note" style="margin-top:0">Создан ${escHtml(dateTimeRu(createdAt))}</div>
+    <div class="kpi-row">
+      <div class="kpi plus"><div class="l">Начислено</div><div class="v">${money(slip.accrued)}</div></div>
+      <div class="kpi minus"><div class="l">Удержано</div><div class="v">${money(withheld)}</div></div>
+      <div class="kpi total"><div class="l">К выплате</div><div class="v">${money(slip.totalFinal)}</div></div>
+    </div>
+    <div class="card formula-card">
+      <div class="formula-list">${formula}</div>
+      ${rentChips}
+    </div>
+    ${orders}
+    ${purchases}
+    ${prev}
+    <div class="note info">
+      Формула: доля с ремней = (Ремни − Закупка 100%) ÷ 2. Начислено = работы + доноры + доля с ремней.
+      К выплате = Начислено − аренда − аванс.
+    </div>
+  `;
+}
+
+function buildReceiptText(slip) {
+  return [
+    `Квиток зарплаты: ${slip.period}`,
+    `Заказов: ${slip.orderCount || 0}`,
+    `Ремни: ${money(slip.remniRevenue)}`,
+    `Закупка 100%: ${money(slip.purchaseFull)}`,
+    `Доля с ремней: ${money(slip.shareJ)}`,
+    `Работы (кроме ремней): ${money(slip.worksTotal)}`,
+    `Доноры: ${money(slip.donorTotal)}`,
+    `Начислено: ${money(slip.accrued)}`,
+    `Аренда: ${money(slip.rentAmount)} (${(slip.rentMonths || []).join(', ') || '—'})`,
+    `Аванс: ${money(slip.paidAmount)}`,
+    `К выплате: ${money(slip.totalFinal)}`
+  ].join('\n');
+}
+
+async function shareReceipt(app, slip) {
+  const text = buildReceiptText(slip);
+  if (navigator.share) {
+    try {
+      await navigator.share({ title: 'Квиток зарплаты', text });
+      return;
+    } catch (e) {
+      if (e && e.name === 'AbortError') return;
+    }
+  }
+  try {
+    await navigator.clipboard.writeText(text);
+    app.toast('Текст квитка скопирован');
+  } catch (_) {
+    app.toast('Не удалось поделиться — скопируйте текст вручную', 'error');
+  }
+}
+
+function mailReceipt(slip) {
+  const subject = `Квиток зарплаты ${slip.period}`;
+  const body = buildReceiptText(slip);
+  window.location.href = `mailto:?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+}
+
+function printReceipt(slip) {
+  const win = window.open('', '_blank');
+  if (!win) {
+    return;
+  }
+  win.document.open();
+  win.document.write(printHtml(slip));
+  win.document.close();
+  win.focus();
+  setTimeout(() => {
+    try {
+      win.print();
+    } catch (_) {
+      /* пользователь закроет вкладку сам */
+    }
+  }, 400);
+}
+
+function printHtml(slip) {
+  const withheld = num(slip.rentAmount) + num(slip.paidAmount);
+  const orders = slip.orders.length
+    ? `<h3>Заказы периода</h3><table>
+        <thead><tr><th>Дата</th><th>Авто</th><th class="num">Работы</th><th class="num">Доноры</th><th class="num">Итого</th></tr></thead>
+        <tbody>${slip.orders
+          .map(
+            (o) =>
+              `<tr><td>${escHtml(o.date)}</td><td>${escHtml(o.auto)}</td>` +
+              `<td class="num">${money(o.workSum)}</td>` +
+              `<td class="num">${o.donorSum ? money(o.donorSum) : '—'}</td>` +
+              `<td class="num">${money(o.total)}</td></tr>`
+          )
+          .join('')}</tbody>
+        <tfoot><tr><td colspan="4">Сумма строк</td><td class="num">${money(slip.ordersTotal)}</td></tr></tfoot>
+      </table>`
+    : '';
+  const purchases = slip.purchases.length
+    ? `<h3>Закупки периода (100%)</h3><table>
+        <thead><tr><th>Дата</th><th>Позиция</th><th class="num">Кол-во</th><th class="num">Сумма, ₽</th></tr></thead>
+        <tbody>${slip.purchases
+          .map(
+            (p) =>
+              `<tr><td>${escHtml(p.date)}</td><td>${escHtml(p.name)}</td>` +
+              `<td class="num">${escHtml(p.qty)} шт.</td><td class="num">${money(p.totalRub)}</td></tr>`
+          )
+          .join('')}</tbody>
+      </table>`
+    : '';
+  const rent = slip.rentMonths.length
+    ? `<p class="muted">Аренда: ${slip.rentMonths.map(escHtml).join(', ')}</p>`
+    : '';
+
+  return `<!doctype html><html lang="ru"><head><meta charset="utf-8">
+  <title>Квиток зарплаты ${escHtml(slip.period)}</title>
+  <style>
+    @page { size: A4; margin: 14mm; }
+    * { box-sizing: border-box; }
+    body { font-family: -apple-system, 'Segoe UI', Arial, sans-serif; color: #111; margin: 0; font-size: 13px; line-height: 1.45; }
+    h1 { font-size: 22px; margin: 0 0 2px; }
+    h3 { font-size: 13px; text-transform: uppercase; letter-spacing: .6px; color: #555; margin: 18px 0 6px; }
+    .head { display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 2px solid #111; padding-bottom: 10px; }
+    .period { font-size: 14px; font-weight: 700; }
+    .created { font-size: 11px; color: #666; }
+    .kpis { display: flex; gap: 8px; margin: 14px 0; }
+    .kpi { flex: 1; border: 1px solid #ddd; border-radius: 8px; padding: 10px; }
+    .kpi .l { font-size: 10px; text-transform: uppercase; color: #666; letter-spacing: .5px; }
+    .kpi .v { font-size: 18px; font-weight: 800; margin-top: 3px; }
+    .kpi.total { background: #f0fdf7; border-color: #b7e4d1; }
+    table { width: 100%; border-collapse: collapse; margin-bottom: 6px; }
+    th, td { padding: 5px 6px; border-bottom: 1px solid #e5e7eb; text-align: left; }
+    th { font-size: 10px; text-transform: uppercase; color: #666; letter-spacing: .4px; }
+    .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+    .formula { border: 1px solid #ddd; border-radius: 8px; padding: 10px 12px; }
+    .frow { display: flex; justify-content: space-between; gap: 12px; padding: 4px 0; border-bottom: 1px solid #f0f0f0; }
+    .frow:last-child { border-bottom: 0; }
+    .frow .d { font-size: 10px; color: #777; }
+    .frow.sum, .frow.final { font-weight: 800; }
+    .frow.final { background: #f0fdf7; margin: 4px -12px -10px; padding: 8px 12px; border-radius: 0 0 8px 8px; }
+    .muted { color: #666; font-size: 11px; }
+    .footer { margin-top: 16px; padding-top: 8px; border-top: 1px solid #ddd; font-size: 10px; color: #777; }
+  </style></head><body>
+  <div class="head">
+    <div><h1>Квиток зарплаты</h1><div class="period">${escHtml(slip.period)}</div></div>
+    <div class="created">Сформирован<br>${escHtml(new Date().toLocaleDateString('ru-RU'))}</div>
+  </div>
+  <div class="kpis">
+    <div class="kpi"><div class="l">Начислено</div><div class="v">${money(slip.accrued)}</div></div>
+    <div class="kpi"><div class="l">Удержано</div><div class="v">${money(withheld)}</div></div>
+    <div class="kpi total"><div class="l">К выплате</div><div class="v">${money(slip.totalFinal)}</div></div>
+  </div>
+  <div class="formula">
+    ${frow('Ремни', money(slip.remniRevenue))}
+    ${slip.hasPurchase ? frow('Закупка 100%', '−' + money(slip.purchaseFull)) : ''}
+    ${frow('Доля с ремней', (slip.shareJ >= 0 ? '+' : '−') + money(Math.abs(slip.shareJ)))}
+    ${frow('Работы, кроме ремней', '+' + money(slip.worksTotal))}
+    ${slip.donorTotal ? frow('Доноры', '+' + money(slip.donorTotal)) : ''}
+    ${frow('Начислено', money(slip.accrued), ' sum')}
+    ${slip.rentAmount > 0 ? frow('Аренда', '−' + money(slip.rentAmount)) : ''}
+    ${slip.paidAmount > 0 ? frow('Аванс', '−' + money(slip.paidAmount)) : ''}
+    ${frow('К выплате', money(slip.totalFinal), ' final')}
+  </div>
+  ${rent}
+  ${orders}
+  ${purchases}
+  <div class="footer">Гаражный учёт · квиток сформирован локально · ${escHtml(slip.orderCount)} заказов · ${escHtml(
+    slip.purchases.length
+  )} закупок</div>
+  </body></html>`;
+}
+
+function frow(label, value, cls = '') {
+  return `<div class="frow${cls}"><span>${escHtml(label)}</span><strong>${value}</strong></div>`;
+}

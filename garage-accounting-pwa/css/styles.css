@@ -141,7 +141,7 @@ a { color: var(--primary); }
   bottom: 0;
   z-index: 30;
   display: grid;
-  grid-template-columns: repeat(5, 1fr);
+  grid-template-columns: repeat(6, 1fr);
   gap: 2px;
   padding: 6px 6px calc(6px + env(safe-area-inset-bottom));
   background: rgba(17, 19, 24, 0.92);
@@ -156,17 +156,17 @@ a { color: var(--primary); }
   justify-content: center;
   gap: 3px;
   min-height: 52px;
-  padding: 5px 2px;
+  padding: 5px 1px;
   border: 0;
   border-radius: 12px;
   background: transparent;
   color: var(--muted);
-  font-size: 10.5px;
+  font-size: 9.8px;
   font-weight: 600;
   cursor: pointer;
   transition: background 0.15s, color 0.15s;
 }
-.tab .tab-icon { font-size: 18px; line-height: 1; filter: grayscale(0.35); }
+.tab .tab-icon { font-size: 17px; line-height: 1; filter: grayscale(0.35); }
 .tab.active { color: var(--text); background: var(--primary-soft); }
 .tab.active .tab-icon { filter: none; }
 .tab:active { transform: scale(0.97); }
@@ -539,6 +539,157 @@ label.field > span { font-size: 11px; font-weight: 700; color: var(--muted); tex
 .purchase-math b { color: var(--text); }
 .purchase-math .share { color: var(--green); font-weight: 800; }
 
+/* ===== Деньги: зарплата и квитки ===== */
+
+.segmented {
+  display: flex;
+  gap: 4px;
+  padding: 4px;
+  margin-bottom: 12px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+}
+.seg-btn {
+  flex: 1;
+  min-height: 40px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s;
+}
+.seg-btn.active { background: var(--primary); color: #06101f; }
+
+.kpi-row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 10px 0; }
+.kpi {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 10px 12px;
+}
+.kpi.total { grid-column: 1 / -1; }
+.kpi .l {
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.6px;
+  color: var(--muted);
+  font-weight: 800;
+}
+.kpi .v { font-size: 18px; font-weight: 800; margin-top: 2px; font-variant-numeric: tabular-nums; }
+.kpi.plus .v { color: var(--green); }
+.kpi.minus .v { color: #ff9b9b; }
+.kpi.total { background: var(--green-soft); border-color: rgba(61, 220, 151, 0.3); }
+.kpi.total .v { color: var(--green); }
+
+.formula-card { margin-top: 0; }
+.formula-list { display: flex; flex-direction: column; }
+.formula-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--border);
+}
+.formula-row:last-child { border-bottom: 0; }
+.formula-label { font-size: 13px; font-weight: 600; }
+.formula-detail { font-size: 11px; color: var(--muted); margin-top: 1px; }
+.formula-value {
+  font-size: 13.5px;
+  font-weight: 700;
+  text-align: right;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.formula-row.plus .formula-value { color: var(--green); }
+.formula-row.minus .formula-value { color: #ff9b9b; }
+.formula-row.sum { border-top: 1px solid var(--border-strong); font-weight: 800; }
+.formula-row.sum .formula-value { font-weight: 800; }
+.formula-row.final {
+  background: var(--green-soft);
+  margin: 4px -14px -14px;
+  padding: 10px 14px;
+  border-radius: 0 0 var(--radius) var(--radius);
+  border-bottom: 0;
+}
+.formula-row.final .formula-label,
+.formula-row.final .formula-value { font-size: 16px; font-weight: 800; }
+
+.month-chips { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 9px; }
+.month-chip {
+  padding: 2px 9px;
+  border: 1px solid rgba(245, 181, 68, 0.3);
+  border-radius: 999px;
+  background: var(--amber-soft);
+  color: var(--amber);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.table-wrap {
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+}
+.calc-table { width: 100%; border-collapse: collapse; font-size: 12.5px; min-width: 520px; }
+.calc-table th {
+  padding: 7px 9px;
+  text-align: left;
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+  color: var(--muted);
+  background: var(--surface-2);
+  border-bottom: 1px solid var(--border);
+}
+.calc-table td { padding: 7px 9px; border-bottom: 1px solid var(--border); }
+.calc-table tbody tr:last-child td { border-bottom: 1px solid var(--border-strong); }
+.calc-table tfoot td { padding: 8px 9px; font-weight: 800; background: var(--surface-2); }
+.calc-table .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+.receipt-list { display: flex; flex-direction: column; gap: 9px; }
+.receipt-card {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 13px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+}
+.receipt-info { flex: 1; min-width: 0; }
+.receipt-period { font-size: 14px; font-weight: 800; }
+.receipt-meta { margin-top: 2px; color: var(--muted); font-size: 11px; }
+.receipt-total { color: var(--green); font-size: 15px; font-weight: 800; white-space: nowrap; }
+.receipt-card .btn { flex: 0 0 auto; }
+.receipt-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  padding-bottom: 10px;
+  margin-bottom: 10px;
+  border-bottom: 1px solid var(--border);
+}
+.receipt-title { font-size: 18px; font-weight: 800; }
+.receipt-created { color: var(--muted); font-size: 11px; text-align: right; }
+
+.note {
+  margin: 10px 0;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 11px;
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+.note.info { background: var(--primary-soft); border-color: rgba(79, 140, 255, 0.25); color: #b9d2ff; }
+.note.warn { background: var(--amber-soft); border-color: rgba(245, 181, 68, 0.3); color: #ffd18a; }
+.note.err { background: var(--red-soft); border-color: rgba(255, 107, 107, 0.35); color: #ffb3b3; }
+
 /* ===== Прайсы ===== */
 
 .price-card { margin-bottom: 12px; }
@@ -632,12 +783,13 @@ label.field > span { font-size: 11px; font-weight: 700; color: var(--muted); tex
 .modal-body { padding: 14px 15px; overflow-y: auto; -webkit-overflow-scrolling: touch; }
 .modal-foot {
   display: flex;
+  flex-wrap: wrap;
   gap: 9px;
   padding: 11px 15px calc(11px + env(safe-area-inset-bottom));
   border-top: 1px solid var(--border);
   background: var(--surface);
 }
-.modal-foot .btn { flex: 1; }
+.modal-foot .btn { flex: 1 1 120px; }
 .confirm-text { color: var(--text); font-size: 14px; line-height: 1.55; white-space: pre-line; }
 .warn-list { margin: 0; padding-left: 20px; color: #ffd18a; font-size: 13.5px; line-height: 1.6; }
 .warn-list li { margin-bottom: 4px; }
@@ -680,6 +832,11 @@ label.field > span { font-size: 11px; font-weight: 700; color: var(--muted); tex
 .toast-error { border-color: rgba(255, 107, 107, 0.45); background: #2a171a; color: #ffb3b3; }
 .toast-warn { border-color: rgba(245, 181, 68, 0.45); background: #2a2113; color: #ffd18a; }
 
+body.modal-open #toast-root {
+  top: calc(env(safe-area-inset-top) + 10px);
+  bottom: auto;
+}
+
 /* ===== Фатальная ошибка ===== */
 
 .fatal {
@@ -713,6 +870,9 @@ label.field > span { font-size: 11px; font-weight: 700; color: var(--muted); tex
   .view { padding: 20px 20px 100px; }
   .modal-overlay { align-items: center; }
   .modal { max-height: calc(100dvh - 40px); }
+  .kpi-row { grid-template-columns: repeat(3, 1fr); }
+  .kpi.total { grid-column: auto; }
+  .receipt-card { padding: 14px 16px; }
   .grid-2 { grid-template-columns: 1fr 1fr; }
   .order-sums { grid-template-columns: repeat(4, 1fr); }
   .order-total { grid-column: auto; border-top: 0; padding-top: 0; border-left: 1px dashed var(--border); padding-left: 12px; }
@@ -759,6 +919,12 @@ label.field > span { font-size: 11px; font-weight: 700; color: var(--muted); tex
   }
   .view { padding-bottom: 110px; }
   #toast-root { bottom: 96px; }
+}
+
+@media (max-width: 359px) {
+  .tab { font-size: 8.6px; }
+  .tab .tab-icon { font-size: 15px; }
+  .brand-text small { display: none; }
 }
 
 @media (prefers-reduced-motion: reduce) {

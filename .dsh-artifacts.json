@@ -3,11 +3,11 @@
   "artifacts": {
     "garage-accounting-pwa": {
       "id": "garage-accounting-pwa",
-      "title": "Гаражный учёт — PWA (этап 1)",
+      "title": "Гаражный учёт — PWA (этапы 1–2)",
       "kind": "html",
       "createdAt": "2026-12-05T16:16:33.175Z",
-      "updatedAt": "2026-12-05T16:16:33.175Z",
-      "rev": 1,
+      "updatedAt": "2026-12-05T16:47:04.851Z",
+      "rev": 2,
       "files": [
         "README.md",
         "css/styles.css",
@@ -21,7 +21,9 @@
         "js/main.js",
         "js/money.js",
         "js/names.js",
+        "js/salary.js",
         "js/schema.js",
+        "js/ui/money.js",
         "js/ui/order-form.js",
         "js/ui/orders.js",
         "js/ui/prices.js",
@@ -40,7 +42,7 @@
         "vendor/wa-sqlite/src/sqlite-api.js",
         "vendor/wa-sqlite/src/sqlite-constants.js"
       ],
-      "description": "Автономный гаражный учёт на SQLite (wa-sqlite) + OPFS: заказы, склад со средневзвешенной ценой, закупки, прайсы, настройки и история курса USD. Этап 1."
+      "description": "Этап 2: заказы, склад, закупки, справочники, курс, расчёт зарплаты и квитки. Локальная SQLite (wa-sqlite) + OPFS, офлайн-PWA."
     }
   },
   "tombstones": [

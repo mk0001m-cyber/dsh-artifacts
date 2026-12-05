@@ -464,6 +464,14 @@ export async function openOrderForm(app, orderId = null) {
       donorSum: donorValue
     };
 
+    const lastSalary = app.state.salary;
+    const salaryWarning =
+      lastSalary && payload.date <= lastSalary.period_end
+        ? `Заказ от ${dateRu(payload.date)} входит в уже рассчитанный период (последний расчёт по ${dateRu(
+            lastSalary.period_end
+          )}) — в зарплату он НЕ попадёт. Отмените последний расчёт и пересчитайте.`
+        : null;
+
     if (saveBtn) {
       saveBtn.disabled = true;
       saveBtn.textContent = 'Сохранение…';
@@ -475,8 +483,10 @@ export async function openOrderForm(app, orderId = null) {
       if (modal) modal.close();
       await app.refresh();
       app.toast(editing ? 'Заказ обновлён' : 'Заказ добавлен');
-      if (result && result.warnings && result.warnings.length) {
-        await app.alert('Склад: обратите внимание', result.warnings);
+      const messages = [...((result && result.warnings) || [])];
+      if (salaryWarning) messages.push(salaryWarning);
+      if (messages.length) {
+        await app.alert('Обратите внимание', messages);
       }
     } catch (e) {
       if (saveBtn) {

@@ -87,9 +87,16 @@ async function openForm(app, order) {
 }
 
 async function removeOrder(app, order) {
+  const lastSalary = app.state.salary;
+  const inCalc = lastSalary && order.date <= lastSalary.period_end;
+  const calcNote = inCalc
+    ? `\n\n⚠️ Заказ входит в уже рассчитанный период (последний расчёт по ${dateRu(
+        lastSalary.period_end
+      )}). После удаления итоги зарплаты автоматически не пересчитаются — отмените расчёт и пересчитайте.`
+    : '';
   const ok = await app.confirm(
     'Удалить заказ?',
-    `${dateRu(order.date)} · ${order.auto}\nПатроны вернутся на склад. Действие необратимо.`
+    `${dateRu(order.date)} · ${order.auto}\nПатроны вернутся на склад. Действие необратимо.${calcNote}`
   );
   if (!ok) return;
   try {
