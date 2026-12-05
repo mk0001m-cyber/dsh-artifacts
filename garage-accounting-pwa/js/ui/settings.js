@@ -1,5 +1,5 @@
 import { call } from '../db.js';
-import { escHtml, money, dateRu, dateTimeRu, num, errorText } from '../format.js';
+import { escHtml, money, dateRu, dateTimeRu, num, plural, errorText } from '../format.js';
 
 export async function render(root, app) {
   const settings = app.state.settings;
@@ -44,6 +44,17 @@ export async function render(root, app) {
               ? `Сейчас перенесено: <b>${money(carryValue)}</b>.`
               : 'Сейчас перенос выключен.'
           }
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="card-title">Архив месяцев</div>
+        <div id="archive-list" class="archive-list">
+          <div class="empty" style="padding:14px">Загрузка…</div>
+        </div>
+        <div class="rate-note">
+          Архивные заказы исчезают из списка заказов, но остаются в аналитике и зарплате прошлых периодов.
+          Архивировать можно только месяц, который уже закрыт расчётом зарплаты.
         </div>
       </section>
 
@@ -104,9 +115,10 @@ export async function render(root, app) {
       <section class="card">
         <div class="card-title">О приложении</div>
         <div class="data-note" style="margin-top:0">
-          <b>Гаражный учёт · этап 3</b><br>
-          Заказы, склад со средневзвешенной ценой, закупки, справочники, история курса, зарплата, квитки,
-          дашборд и ABC-анализ. Архивирование месяцев и отдельная мобильная форма — следующий этап.<br><br>
+          <b>Гаражный учёт · этап 4</b><br>
+          Заказы, склад, закупки, справочники, курс, зарплата, квитки, дашборд, ABC-анализ,
+          архив месяцев и быстрый мобильный ввод заказа. Квиток можно распечатать, скачать HTML-файлом
+          или отправить текстом.<br><br>
           Технологии: SQLite (wa-sqlite, asyncify) в Web Worker, файл базы в OPFS, vanilla JS без фреймворков.
           Версия ${escHtml(app.version)}.
         </div>
@@ -131,6 +143,99 @@ export async function render(root, app) {
       app.toast(errorText(e), 'error');
     }
   });
+
+  const archiveList = root.querySelector('#archive-list');
+
+  function renderArchive(months) {
+    if (!months.length) {
+      archiveList.innerHTML = '<div class="empty" style="padding:14px">Заказов пока нет</div>';
+      return;
+    }
+    archiveList.innerHTML = months
+      .map((m) => {
+        const actions = [];
+        if (m.active > 0) {
+          actions.push(
+            `<button class="btn btn-sm btn-ghost" type="button" data-action="archive" data-key="${escHtml(
+              m.key
+            )}" ${m.canArchive ? '' : 'disabled'} title="${escHtml(m.reason || '')}">В архив</button>`
+          );
+        }
+        if (m.archived > 0) {
+          actions.push(
+            `<button class="btn btn-sm btn-ghost" type="button" data-action="restore" data-key="${escHtml(
+              m.key
+            )}">Вернуть</button>`
+          );
+        }
+        const meta = `${m.total} ${plural(m.total, 'заказ', 'заказа', 'заказов')}${
+          m.archived ? ` · в архиве ${m.archived}` : ''
+        }`;
+        return `<div class="archive-row">
+          <div class="archive-info">
+            <div class="archive-month">${escHtml(m.label)}</div>
+            <div class="archive-meta">${escHtml(meta)}</div>
+            ${m.active > 0 && !m.canArchive && m.reason ? `<div class="archive-reason">${escHtml(m.reason)}</div>` : ''}
+          </div>
+          <div class="archive-actions">${actions.join('')}</div>
+        </div>`;
+      })
+      .join('');
+  }
+
+  async function loadArchive() {
+    try {
+      const months = await call('archive.months');
+      renderArchive(months);
+    } catch (e) {
+      archiveList.innerHTML = `<div class="note err">${escHtml(errorText(e))}</div>`;
+    }
+  }
+
+  archiveList.addEventListener('click', async (event) => {
+    const btn = event.target.closest('[data-action]');
+    if (!btn || btn.disabled) return;
+    const key = btn.dataset.key;
+    const row = btn.closest('.archive-row');
+    const label = row ? row.querySelector('.archive-month').textContent.trim() : key;
+    const action = btn.dataset.action;
+
+    if (action === 'archive') {
+      const ok = await app.confirm(
+        'Архивировать месяц?',
+        `${label}\nЗаказы исчезнут из списка заказов, но останутся в аналитике. Позже их можно вернуть.`,
+        { confirmLabel: 'В архив', danger: false }
+      );
+      if (!ok) return;
+      btn.disabled = true;
+      try {
+        const result = await call('archive.archive', { key });
+        await app.refresh();
+        app.toast(`В архив: ${result.count} ${plural(result.count, 'заказ', 'заказа', 'заказов')}`);
+      } catch (e) {
+        btn.disabled = false;
+        app.toast(errorText(e), 'error');
+      }
+    } else if (action === 'restore') {
+      const ok = await app.confirm(
+        'Вернуть из архива?',
+        `${label}\nЗаказы снова появятся в списке заказов.`,
+        { confirmLabel: 'Вернуть', danger: false }
+      );
+      if (!ok) return;
+      btn.disabled = true;
+      try {
+        const result = await call('archive.restore', { key });
+        await app.refresh();
+        app.toast(`Возвращено: ${result.count} ${plural(result.count, 'заказ', 'заказа', 'заказов')}`);
+      } catch (e) {
+        btn.disabled = false;
+        app.toast(errorText(e), 'error');
+      }
+    }
+  });
+
+  loadArchive();
 
   root.querySelector('#save-rent').addEventListener('click', async (event) => {
     const btn = event.currentTarget;

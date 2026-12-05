@@ -1,5 +1,6 @@
 import { call } from './db.js';
 import { escHtml, errorText } from './format.js';
+import { openOrderForm } from './ui/order-form.js';
 import * as ordersView from './ui/orders.js';
 import * as stockView from './ui/stock.js';
 import * as purchasesView from './ui/purchases.js';
@@ -7,7 +8,7 @@ import * as moneyView from './ui/money.js';
 import * as pricesView from './ui/prices.js';
 import * as settingsView from './ui/settings.js';
 
-const APP_VERSION = '1.2 · этап 3';
+const APP_VERSION = '1.3 · этап 4';
 
 const views = {
   orders: ordersView,
@@ -255,11 +256,16 @@ async function boot() {
   app.state = await Promise.race([initPromise, timeout]);
 
   const initial = (location.hash || '#orders').slice(1);
+  const wantQuick = initial === 'quick';
   app.active = views[initial] ? initial : 'orders';
   updateTabs();
   document.getElementById('boot').classList.add('hidden');
   document.getElementById('app').classList.remove('hidden');
   await renderActive();
+  if (wantQuick) {
+    history.replaceState(null, '', '#orders');
+    openOrderForm(app, null, { quick: true }).catch((e) => toast(errorText(e), 'error'));
+  }
 }
 
 document.addEventListener('DOMContentLoaded', () => {

@@ -439,6 +439,11 @@ async function openReceipt(app, id) {
     wide: true,
     actions: [
       { label: 'Печать', className: 'btn-ghost', onClick: () => printReceipt(slip) },
+      {
+        label: 'Скачать HTML',
+        className: 'btn-ghost',
+        onClick: () => downloadReceiptHtml(app, slip)
+      },
       { label: 'Поделиться', className: 'btn-ghost', onClick: () => shareReceipt(app, slip) },
       { label: 'На почту', className: 'btn-ghost', onClick: () => mailReceipt(slip) },
       { label: 'Закрыть', className: 'btn-primary', onClick: () => modal && modal.close() }
@@ -589,7 +594,7 @@ function printReceipt(slip) {
     return;
   }
   win.document.open();
-  win.document.write(printHtml(slip));
+  win.document.write(standaloneHtml(slip));
   win.document.close();
   win.focus();
   setTimeout(() => {
@@ -601,7 +606,25 @@ function printReceipt(slip) {
   }, 400);
 }
 
-function printHtml(slip) {
+function downloadReceiptHtml(app, slip) {
+  try {
+    const blob = new Blob([standaloneHtml(slip)], { type: 'text/html;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    const safeDate = String(slip.startDate || slip.period || 'period').replace(/[^\d]+/g, '-');
+    a.href = url;
+    a.download = `kvitanciya-${safeDate}.html`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 15000);
+    app.toast('HTML-квиток скачан');
+  } catch (e) {
+    app.toast('Не удалось скачать HTML-квиток', 'error');
+  }
+}
+
+function standaloneHtml(slip) {
   const withheld = num(slip.rentAmount) + num(slip.paidAmount);
   const orders = slip.orders.length
     ? `<h3>Заказы периода</h3><table>

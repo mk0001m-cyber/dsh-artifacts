@@ -20,6 +20,8 @@ import {
   addDays,
   monthsBetween,
   dateRu,
+  parseDay,
+  monthLabel,
   SLIP_SCHEMA_VERSION
 } from './salary.js';
 import { buildDashboardData } from './stats.js';
@@ -1055,6 +1057,83 @@ async function getDashboardData(period) {
 }
 
 /* ------------------------------------------------------------------ */
+/*  Архив месяцев (этап 4)                                            */
+/* ------------------------------------------------------------------ */
+
+function isMonthKey(value) {
+  return /^\d{4}-\d{2}$/.test(String(value || ''));
+}
+
+async function listArchiveMonths() {
+  const rows = await all('SELECT date, archived FROM orders ORDER BY date');
+  const lastEnd = await getLastSalaryEnd();
+  const map = new Map();
+
+  for (const row of rows) {
+    const key = String(row.date || '').slice(0, 7);
+    if (!isMonthKey(key)) continue;
+    if (!map.has(key)) {
+      map.set(key, {
+        key,
+        label: monthLabel(parseDay(key + '-01')),
+        total: 0,
+        active: 0,
+        archived: 0,
+        maxDate: ''
+      });
+    }
+    const item = map.get(key);
+    item.total += 1;
+    if (Number(row.archived)) item.archived += 1;
+    else item.active += 1;
+    if (row.date > item.maxDate) item.maxDate = row.date;
+  }
+
+  return [...map.values()]
+    .sort((a, b) => b.key.localeCompare(a.key))
+    .map((item) => {
+      let reason = '';
+      if (!item.active) reason = 'Месяц уже в архиве';
+      else if (!lastEnd) reason = 'Сначала рассчитайте зарплату';
+      else if (item.maxDate > lastEnd) reason = 'Есть заказы после последнего расчёта';
+      return {
+        ...item,
+        lastCalcEnd: lastEnd,
+        canArchive: item.active > 0 && !!lastEnd && item.maxDate <= lastEnd,
+        reason
+      };
+    });
+}
+
+async function archiveMonth(key) {
+  if (!isMonthKey(key)) throw new Error('Некорректный месяц');
+  const orders = await all('SELECT date, archived FROM orders WHERE substr(date, 1, 7) = ?', [key]);
+  if (!orders.length) throw new Error('В этом месяце нет заказов');
+  const active = orders.filter((order) => !Number(order.archived));
+  if (!active.length) throw new Error('Месяц уже в архиве');
+
+  const lastEnd = await getLastSalaryEnd();
+  if (!lastEnd) throw new Error('Сначала рассчитайте зарплату за этот месяц');
+  const maxDate = active.reduce((max, order) => (order.date > max ? order.date : max), '');
+  if (maxDate > lastEnd) {
+    throw new Error('В месяце есть заказы после последнего расчёта. Сначала рассчитайте зарплату.');
+  }
+
+  await run('UPDATE orders SET archived = 1 WHERE substr(date, 1, 7) = ?', [key]);
+  return { key, count: active.length };
+}
+
+async function unarchiveMonth(key) {
+  if (!isMonthKey(key)) throw new Error('Некорректный месяц');
+  const orders = await all('SELECT id FROM orders WHERE substr(date, 1, 7) = ? AND archived = 1', [
+    key
+  ]);
+  if (!orders.length) throw new Error('В этом месяце нет архивных заказов');
+  await run('UPDATE orders SET archived = 0 WHERE substr(date, 1, 7) = ?', [key]);
+  return { key, count: orders.length };
+}
+
+/* ------------------------------------------------------------------ */
 /*  Прайсы                                                            */
 /* ------------------------------------------------------------------ */
 
@@ -1293,6 +1372,10 @@ const handlers = {
   'salary.receipt': (p) => getReceipt(Number(p && p.id)),
 
   'dashboard.stats': (p) => getDashboardData(p && p.period),
+
+  'archive.months': () => listArchiveMonths(),
+  'archive.archive': (p) => archiveMonth(p && p.key),
+  'archive.restore': (p) => unarchiveMonth(p && p.key),
 
   'prices.patrons.list': () => listPatrons(),
   'prices.patrons.upsert': (p) => upsertPatron(p),

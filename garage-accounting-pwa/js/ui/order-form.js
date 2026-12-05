@@ -16,8 +16,9 @@ import { carBrands, modelsFor, splitAuto, composeAuto } from '../car-models.js';
  * @param {object} app
  * @param {number|null} orderId
  */
-export async function openOrderForm(app, orderId = null) {
+export async function openOrderForm(app, orderId = null, options = {}) {
   const editing = orderId != null;
+  const quick = !!options.quick;
   const order = editing ? await call('orders.get', { id: orderId }) : null;
 
   const orders = app.state.orders;
@@ -426,8 +427,10 @@ export async function openOrderForm(app, orderId = null) {
 
   let modal = null;
   let saveBtn = null;
+  let saving = false;
 
-  async function save() {
+  async function save(andAnother = false) {
+    if (saving) return;
     const works = collectWorks();
     if (!works.length) {
       app.toast('Добавьте хотя бы одну работу', 'error');
@@ -472,8 +475,16 @@ export async function openOrderForm(app, orderId = null) {
           )}) — в зарплату он НЕ попадёт. Отмените последний расчёт и пересчитайте.`
         : null;
 
+    const footerButtons = modal
+      ? [...modal.dialog.querySelectorAll('.modal-foot .btn')]
+      : saveBtn
+        ? [saveBtn]
+        : [];
+    saving = true;
+    footerButtons.forEach((btn) => {
+      btn.disabled = true;
+    });
     if (saveBtn) {
-      saveBtn.disabled = true;
       saveBtn.textContent = 'Сохранение…';
     }
     try {
@@ -488,24 +499,41 @@ export async function openOrderForm(app, orderId = null) {
       if (messages.length) {
         await app.alert('Обратите внимание', messages);
       }
-    } catch (e) {
-      if (saveBtn) {
-        saveBtn.disabled = false;
-        saveBtn.textContent = 'Сохранить';
+      if (quick && andAnother) {
+        await openOrderForm(app, null, { quick: true });
       }
+    } catch (e) {
+      saving = false;
+      footerButtons.forEach((btn) => {
+        btn.disabled = false;
+      });
+      if (saveBtn) saveBtn.textContent = 'Сохранить';
       app.toast(errorText(e), 'error');
     }
   }
 
+  const actions = [
+    { label: 'Отмена', className: 'btn-ghost', onClick: () => modal && modal.close() },
+    { label: 'Сохранить', className: 'btn-primary', onClick: () => save(false) }
+  ];
+  if (quick) {
+    actions.push({
+      label: 'Сохранить и ещё',
+      className: 'btn-success',
+      onClick: () => save(true)
+    });
+  }
+
   modal = app.modal({
-    title: editing ? 'Редактирование заказа' : 'Новый заказ',
-    subtitle: editing ? 'Изменения пересчитают склад по дельте' : 'Патроны спишутся со склада по средней цене',
+    title: editing ? 'Редактирование заказа' : quick ? 'Быстрый заказ' : 'Новый заказ',
+    subtitle: editing
+      ? 'Изменения пересчитают склад по дельте'
+      : quick
+        ? 'После сохранения форма откроется снова для следующего заказа'
+        : 'Патроны спишутся со склада по средней цене',
     body: wrapper,
     wide: true,
-    actions: [
-      { label: 'Отмена', className: 'btn-ghost', onClick: () => modal && modal.close() },
-      { label: 'Сохранить', className: 'btn-primary', onClick: save }
-    ]
+    actions
   });
 
   saveBtn = modal.dialog.querySelector('.modal-foot .btn-primary');
