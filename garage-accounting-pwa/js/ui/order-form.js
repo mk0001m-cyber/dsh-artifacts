@@ -1,0 +1,510 @@
+import { call } from '../db.js';
+import {
+  escHtml,
+  escAttr,
+  money,
+  qty as qtyFmt,
+  dateRu,
+  todayISO,
+  num,
+  errorText
+} from '../format.js';
+import { carBrands, modelsFor, splitAuto, composeAuto } from '../car-models.js';
+
+/**
+ * Форма заказа (создание и редактирование).
+ * @param {object} app
+ * @param {number|null} orderId
+ */
+export async function openOrderForm(app, orderId = null) {
+  const editing = orderId != null;
+  const order = editing ? await call('orders.get', { id: orderId }) : null;
+
+  const orders = app.state.orders;
+  const brands = carBrands(orders);
+  const brandList = new Map(brands.map((b) => [b.toLowerCase(), b]));
+
+  const workPriceMap = new Map();
+  for (const w of app.state.works) workPriceMap.set(String(w.name).trim().toLowerCase(), num(w.price));
+
+  const patronPriceMap = new Map();
+  for (const p of app.state.patrons) {
+    patronPriceMap.set(String(p.name).trim().toLowerCase(), num(p.price_usd));
+  }
+
+  const stockMap = new Map();
+  for (const s of app.state.stock) stockMap.set(String(s.name).trim().toLowerCase(), s);
+
+  let rate = num(order && order.rate, num(app.state.settings.usd_rate, 92));
+  let rateSeq = 0;
+
+  const initialAuto = order ? splitAuto(order.auto, brands) : { brand: '', model: '' };
+
+  const wrapper = document.createElement('div');
+  wrapper.className = 'order-form';
+  wrapper.innerHTML = `
+    <div class="preview">
+      <div class="preview-top">
+        <span>Итого к оплате</span>
+        <b class="preview-total" id="of-total">0 ₽</b>
+      </div>
+      <div class="preview-grid">
+        <div><small>Работы</small><b id="of-works-sum">0 ₽</b></div>
+        <div><small>Патроны</small><b id="of-items-sum">0 ₽</b></div>
+        <div><small>Доноры</small><b id="of-donors-sum">0 ₽</b></div>
+      </div>
+      <div class="preview-rate" id="of-rate-note"></div>
+    </div>
+
+    <div class="card form-section">
+      <div class="card-title">Дата и автомобиль <span class="rate-badge" id="of-rate-badge">1 $ = ${escHtml(
+        formatRate(rate)
+      )} ₽</span></div>
+      <div class="grid-2">
+        <label class="field"><span>Дата</span><input id="of-date" type="date" value="${escAttr(
+          order ? order.date : todayISO()
+        )}"></label>
+        <label class="field"><span>Курс на дату</span><input id="of-rate" value="${escAttr(
+          formatRate(rate)
+        )}" disabled></label>
+      </div>
+      <div class="grid-2" style="margin-top:10px">
+        <label class="field"><span>Марка</span><input id="of-brand" list="of-brand-list" autocomplete="off" placeholder="Марка" value="${escAttr(
+          initialAuto.brand
+        )}"></label>
+        <label class="field"><span>Модель</span><input id="of-model" list="of-model-list" autocomplete="off" placeholder="Модель" value="${escAttr(
+          initialAuto.model
+        )}"></label>
+      </div>
+      <datalist id="of-brand-list"></datalist>
+      <datalist id="of-model-list"></datalist>
+    </div>
+
+    <div class="card form-section">
+      <div class="card-title">Работы</div>
+      <div class="chips" id="of-chips"></div>
+      <div id="of-works"></div>
+      <button class="btn-add" id="of-add-work" type="button">+ Работа</button>
+      <datalist id="of-work-list"></datalist>
+    </div>
+
+    <div class="card form-section">
+      <div class="card-title">Патроны</div>
+      <div id="of-items"></div>
+      <button class="btn-add" id="of-add-item" type="button">+ Патрон</button>
+      <datalist id="of-patron-list"></datalist>
+      <label class="check-row"><input type="checkbox" id="of-donor-on"> Доноры</label>
+      <div class="donor-input">
+        <label class="field"><span>Сумма доноров, ₽</span><input id="of-donor-sum" type="number" min="0" step="0.01" inputmode="decimal" value="${escAttr(
+          String(order ? num(order.donor_sum) : 0)
+        )}"></label>
+      </div>
+    </div>`;
+
+  const dateInput = wrapper.querySelector('#of-date');
+  const brandInput = wrapper.querySelector('#of-brand');
+  const modelInput = wrapper.querySelector('#of-model');
+  const brandDatalist = wrapper.querySelector('#of-brand-list');
+  const modelDatalist = wrapper.querySelector('#of-model-list');
+  const workRows = wrapper.querySelector('#of-works');
+  const itemRows = wrapper.querySelector('#of-items');
+  const chips = wrapper.querySelector('#of-chips');
+  const workDatalist = wrapper.querySelector('#of-work-list');
+  const patronDatalist = wrapper.querySelector('#of-patron-list');
+  const donorOn = wrapper.querySelector('#of-donor-on');
+  const donorSum = wrapper.querySelector('#of-donor-sum');
+  const rateBadge = wrapper.querySelector('#of-rate-badge');
+  const rateInput = wrapper.querySelector('#of-rate');
+  const rateNote = wrapper.querySelector('#of-rate-note');
+
+  brandDatalist.innerHTML = brands
+    .map((b) => `<option value="${escAttr(b)}"></option>`)
+    .join('');
+  workDatalist.innerHTML = app.state.works
+    .map((w) => `<option value="${escAttr(w.name)}"></option>`)
+    .join('');
+  patronDatalist.innerHTML = app.state.patrons
+    .map((p) => `<option value="${escAttr(p.name)}"></option>`)
+    .join('');
+
+  let lastBrand = initialAuto.brand;
+
+  function fillModels(brand) {
+    const models = modelsFor(brand, orders);
+    modelDatalist.innerHTML = models.map((m) => `<option value="${escAttr(m)}"></option>`).join('');
+    modelInput.placeholder = models.length ? 'Модель' : 'Модель (вручную)';
+  }
+
+  function fillBrands() {
+    brandDatalist.innerHTML = brands
+      .map((b) => `<option value="${escAttr(b)}"></option>`)
+      .join('');
+  }
+
+  fillModels(initialAuto.brand);
+  fillBrands();
+
+  /* ----- работы ----- */
+
+  function addWorkRow(name = '', cost = '') {
+    const row = document.createElement('div');
+    row.className = 'work-row';
+    row.innerHTML = `
+      <input class="work-name" list="of-work-list" autocomplete="off" placeholder="Название работы" value="${escAttr(
+        name
+      )}">
+      <input class="work-cost" type="number" min="0" step="0.01" inputmode="decimal" placeholder="₽" value="${
+        cost === '' || cost == null ? '' : escAttr(String(cost))
+      }">
+      <button class="icon-btn danger" type="button" data-remove aria-label="Удалить работу">✕</button>`;
+    workRows.appendChild(row);
+
+    const nameInput = row.querySelector('.work-name');
+    const costInput = row.querySelector('.work-cost');
+
+    nameInput.addEventListener('change', () => {
+      const selected = nameInput.value.trim();
+      const found = workPriceMap.get(selected.toLowerCase());
+      if (found != null) costInput.value = String(found);
+      syncChips();
+      updatePreview();
+    });
+    costInput.addEventListener('input', updatePreview);
+    row.querySelector('[data-remove]').addEventListener('click', () => {
+      row.remove();
+      if (!workRows.children.length) addWorkRow();
+      syncChips();
+      updatePreview();
+    });
+    return row;
+  }
+
+  function workRowNames() {
+    return [...workRows.querySelectorAll('.work-row')]
+      .map((row) => row.querySelector('.work-name').value.trim().toLowerCase())
+      .filter(Boolean);
+  }
+
+  function syncChips() {
+    const names = new Set(workRowNames());
+    chips.querySelectorAll('.chip').forEach((chip) => {
+      chip.classList.toggle('selected', names.has(String(chip.dataset.work || '').toLowerCase()));
+    });
+  }
+
+  function renderChips() {
+    const popular = app.state.works.slice(0, 14);
+    chips.innerHTML = popular
+      .map(
+        (w) =>
+          `<button class="chip" type="button" data-work="${escAttr(w.name)}">${escHtml(w.name)}</button>`
+      )
+      .join('');
+    syncChips();
+  }
+
+  chips.addEventListener('click', (event) => {
+    const chip = event.target.closest('[data-work]');
+    if (!chip) return;
+    const name = String(chip.dataset.work || '').trim();
+    const low = name.toLowerCase();
+    const rows = [...workRows.querySelectorAll('.work-row')];
+    const existing = rows.find(
+      (row) => row.querySelector('.work-name').value.trim().toLowerCase() === low
+    );
+    if (existing) {
+      existing.remove();
+    } else {
+      const empty = rows.find((row) => !row.querySelector('.work-name').value.trim());
+      if (empty) {
+        empty.querySelector('.work-name').value = name;
+        empty.querySelector('.work-cost').value = String(workPriceMap.get(low) ?? '');
+      } else {
+        addWorkRow(name, workPriceMap.get(low) ?? '');
+      }
+    }
+    if (!workRows.children.length) addWorkRow();
+    syncChips();
+    updatePreview();
+  });
+
+  wrapper.querySelector('#of-add-work').addEventListener('click', () => {
+    addWorkRow();
+    updatePreview();
+  });
+
+  /* ----- патроны ----- */
+
+  function updateItemMeta(row) {
+    const name = row.querySelector('.item-name').value.trim();
+    const stock = stockMap.get(name.toLowerCase());
+    const badge = row.querySelector('.item-stock');
+    if (!name) {
+      badge.textContent = '';
+      badge.className = 'item-stock';
+    } else if (stock) {
+      const value = num(stock.qty);
+      badge.textContent = `${qtyFmt(value)} шт.`;
+      badge.className = 'item-stock ' + (value < 0 ? 'low' : value <= 2 ? 'warn' : 'ok');
+      badge.title = value < 0 ? 'Отрицательный остаток: списано больше, чем было' : 'Остаток на складе';
+    } else {
+      badge.textContent = 'нет на складе';
+      badge.className = 'item-stock low';
+      badge.title = 'При сохранении остаток уйдёт в минус';
+    }
+    const q = num(row.querySelector('.item-qty').value);
+    const p = num(row.querySelector('.item-price').value);
+    row.querySelector('.item-rub').textContent = '≈ ' + money(q * p * rate);
+  }
+
+  function addItemRow(name = '', qtyValue = 1, price = '') {
+    const row = document.createElement('div');
+    row.className = 'item-row';
+    row.innerHTML = `
+      <input class="item-name" list="of-patron-list" autocomplete="off" placeholder="Патрон" value="${escAttr(
+        name
+      )}">
+      <input class="item-qty" type="number" min="1" step="1" inputmode="numeric" placeholder="шт" value="${escAttr(
+        String(qtyValue)
+      )}">
+      <input class="item-price" type="number" min="0" step="0.01" inputmode="decimal" placeholder="$" value="${
+        price === '' || price == null ? '' : escAttr(String(price))
+      }">
+      <button class="icon-btn danger" type="button" data-remove aria-label="Удалить патрон">✕</button>
+      <div class="item-meta"><span class="item-stock"></span><span class="item-rub">≈ 0 ₽</span></div>`;
+    itemRows.appendChild(row);
+
+    const nameInput = row.querySelector('.item-name');
+    const qtyInput = row.querySelector('.item-qty');
+    const priceInput = row.querySelector('.item-price');
+
+    nameInput.addEventListener('change', () => {
+      const selected = nameInput.value.trim();
+      const found = patronPriceMap.get(selected.toLowerCase());
+      if (found != null) priceInput.value = String(found);
+      updateItemMeta(row);
+      updatePreview();
+    });
+    qtyInput.addEventListener('input', () => {
+      updateItemMeta(row);
+      updatePreview();
+    });
+    priceInput.addEventListener('input', () => {
+      updateItemMeta(row);
+      updatePreview();
+    });
+    row.querySelector('[data-remove]').addEventListener('click', () => {
+      row.remove();
+      if (!itemRows.children.length) addItemRow();
+      updatePreview();
+    });
+
+    updateItemMeta(row);
+    return row;
+  }
+
+  wrapper.querySelector('#of-add-item').addEventListener('click', () => {
+    addItemRow();
+    updatePreview();
+  });
+
+  /* ----- доноры ----- */
+
+  function syncDonor() {
+    donorSum.disabled = !donorOn.checked;
+    if (donorOn.checked && donorSum.value === '') donorSum.value = '0';
+    updatePreview();
+  }
+  donorOn.checked = order ? num(order.donor_sum) > 0 : false;
+  donorSum.disabled = !donorOn.checked;
+  donorOn.addEventListener('change', syncDonor);
+  donorSum.addEventListener('input', updatePreview);
+
+  /* ----- авто ----- */
+
+  brandInput.addEventListener('change', () => {
+    const value = brandInput.value.trim();
+    const canonical = brandList.get(value.toLowerCase()) || value;
+    if (canonical !== value) brandInput.value = canonical;
+    if (canonical !== lastBrand) {
+      modelInput.value = '';
+      lastBrand = canonical;
+    }
+    fillModels(canonical);
+    updatePreview();
+  });
+
+  /* ----- предпросмотр ----- */
+
+  function collectWorks() {
+    return [...workRows.querySelectorAll('.work-row')]
+      .map((row) => {
+        const name = row.querySelector('.work-name').value.trim();
+        if (!name) return null;
+        const cost = Number(row.querySelector('.work-cost').value);
+        return { name, cost: Number.isFinite(cost) ? cost : 0 };
+      })
+      .filter(Boolean);
+  }
+
+  function collectItems() {
+    return [...itemRows.querySelectorAll('.item-row')]
+      .map((row) => {
+        const name = row.querySelector('.item-name').value.trim();
+        if (!name) return null;
+        const q = Number(row.querySelector('.item-qty').value);
+        const p = Number(row.querySelector('.item-price').value);
+        return {
+          name,
+          qty: Number.isFinite(q) ? q : 0,
+          price_usd: Number.isFinite(p) ? p : 0
+        };
+      })
+      .filter(Boolean);
+  }
+
+  function updatePreview() {
+    const works = collectWorks();
+    const items = collectItems();
+    const worksTotal = works.reduce((sum, w) => sum + num(w.cost), 0);
+    const itemsUsd = items.reduce((sum, item) => sum + num(item.qty) * num(item.price_usd), 0);
+    const itemsRub = itemsUsd * rate;
+    const donor = donorOn.checked ? num(donorSum.value) : 0;
+    const total = worksTotal + itemsRub + donor;
+
+    wrapper.querySelector('#of-works-sum').textContent = money(worksTotal);
+    wrapper.querySelector('#of-items-sum').textContent = money(itemsRub);
+    wrapper.querySelector('#of-donors-sum').textContent = money(donor);
+    wrapper.querySelector('#of-total').textContent = money(total);
+    rateBadge.textContent = `1 $ = ${formatRate(rate)} ₽`;
+    rateInput.value = formatRate(rate);
+    rateNote.textContent = `Курс на ${dateRu(dateInput.value)} берётся из истории; в заказе фиксируется эта же цифра.`;
+    for (const row of itemRows.querySelectorAll('.item-row')) {
+      const q = num(row.querySelector('.item-qty').value);
+      const p = num(row.querySelector('.item-price').value);
+      row.querySelector('.item-rub').textContent = '≈ ' + money(q * p * rate);
+    }
+  }
+
+  async function refreshRate() {
+    const token = ++rateSeq;
+    const date = dateInput.value || todayISO();
+    try {
+      const result = await call('rate.forDate', { date });
+      if (token !== rateSeq) return;
+      rate = num(result && result.rate, rate);
+    } catch (_) {
+      /* оставляем текущий курс — сохранение всё равно пересчитает его в воркере */
+    }
+    updatePreview();
+  }
+
+  dateInput.addEventListener('change', () => {
+    updatePreview();
+    refreshRate();
+  });
+
+  /* ----- начальное заполнение ----- */
+
+  renderChips();
+
+  const initialWorks = order && order.works.length ? order.works : [{ name: '', cost: '' }];
+  for (const work of initialWorks) addWorkRow(work.name || '', work.cost == null ? '' : work.cost);
+
+  const initialItems =
+    order && order.items.length
+      ? order.items
+      : [{ name: '', qty: 1, price_usd: '' }];
+  for (const item of initialItems) {
+    addItemRow(item.name || '', item.qty == null ? 1 : item.qty, item.price_usd == null ? '' : item.price_usd);
+  }
+
+  syncChips();
+  updatePreview();
+
+  /* ----- модальное окно и сохранение ----- */
+
+  let modal = null;
+  let saveBtn = null;
+
+  async function save() {
+    const works = collectWorks();
+    if (!works.length) {
+      app.toast('Добавьте хотя бы одну работу', 'error');
+      return;
+    }
+    const auto = composeAuto(brandInput.value, modelInput.value);
+    if (!auto) {
+      app.toast('Укажите марку автомобиля', 'error');
+      brandInput.focus();
+      return;
+    }
+    const items = collectItems();
+    for (const item of items) {
+      if (!(item.qty > 0)) {
+        app.toast(`Укажите количество для «${item.name}»`, 'error');
+        return;
+      }
+      if (item.price_usd < 0) {
+        app.toast(`Укажите корректную цену для «${item.name}»`, 'error');
+        return;
+      }
+    }
+    const donorValue = donorOn.checked ? num(donorSum.value) : 0;
+    if (donorOn.checked && donorValue < 0) {
+      app.toast('Сумма доноров не может быть отрицательной', 'error');
+      return;
+    }
+
+    const payload = {
+      date: dateInput.value || todayISO(),
+      auto,
+      works,
+      items,
+      donorSum: donorValue
+    };
+
+    if (saveBtn) {
+      saveBtn.disabled = true;
+      saveBtn.textContent = 'Сохранение…';
+    }
+    try {
+      const result = editing
+        ? await call('orders.update', Object.assign({ id: orderId }, payload))
+        : await call('orders.create', payload);
+      if (modal) modal.close();
+      await app.refresh();
+      app.toast(editing ? 'Заказ обновлён' : 'Заказ добавлен');
+      if (result && result.warnings && result.warnings.length) {
+        await app.alert('Склад: обратите внимание', result.warnings);
+      }
+    } catch (e) {
+      if (saveBtn) {
+        saveBtn.disabled = false;
+        saveBtn.textContent = 'Сохранить';
+      }
+      app.toast(errorText(e), 'error');
+    }
+  }
+
+  modal = app.modal({
+    title: editing ? 'Редактирование заказа' : 'Новый заказ',
+    subtitle: editing ? 'Изменения пересчитают склад по дельте' : 'Патроны спишутся со склада по средней цене',
+    body: wrapper,
+    wide: true,
+    actions: [
+      { label: 'Отмена', className: 'btn-ghost', onClick: () => modal && modal.close() },
+      { label: 'Сохранить', className: 'btn-primary', onClick: save }
+    ]
+  });
+
+  saveBtn = modal.dialog.querySelector('.modal-foot .btn-primary');
+  refreshRate();
+}
+
+function formatRate(value) {
+  const n = Number(value);
+  return Number.isFinite(n)
+    ? n.toLocaleString('ru-RU', { maximumFractionDigits: 4 })
+    : '—';
+}

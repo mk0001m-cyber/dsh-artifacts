@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta http-equiv="Content-Security-Policy" content="object-src 'none'; base-uri 'none'" data-dsh-artifacts>
+<meta name="robots" content="noindex, nofollow" data-dsh-artifacts>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#111318">
+  <meta name="color-scheme" content="dark">
+  <meta name="description" content="Гаражный учёт — автономное приложение: заказы, склад, закупки, справочники и курс USD. Данные хранятся локально в SQLite (OPFS).">
+  <title>Гаражный учёт</title>
+  <link rel="manifest" href="manifest.json">
+  <link rel="icon" href="icons/icon-192.png" type="image/png">
+  <link rel="apple-touch-icon" href="icons/icon-192.png">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Гараж">
+  <link rel="stylesheet" href="css/styles.css">
+</head>
+<body>
+  <div id="boot" class="boot">
+    <div class="boot-logo" aria-hidden="true">
+      <svg viewBox="0 0 64 64" width="64" height="64" role="img">
+        <rect x="4" y="4" width="56" height="56" rx="16" fill="#1b2230"/>
+        <path d="M14 40h36l-4-12a6 6 0 0 0-5.7-4H23.7a6 6 0 0 0-5.7 4z" fill="#4f8cff"/>
+        <rect x="20" y="30" width="24" height="6" rx="3" fill="#0f1115" opacity=".55"/>
+        <circle cx="22" cy="43" r="4.5" fill="#e9ecf1"/>
+        <circle cx="42" cy="43" r="4.5" fill="#e9ecf1"/>
+      </svg>
+    </div>
+    <div class="boot-title">Гаражный учёт</div>
+    <div class="spinner" aria-hidden="true"></div>
+    <div class="boot-text" id="boot-text">Открываем базу…</div>
+  </div>
+
+  <div id="app" class="app hidden">
+    <header class="app-header">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 64 64" width="34" height="34">
+            <rect x="4" y="4" width="56" height="56" rx="16" fill="#1b2230"/>
+            <path d="M14 40h36l-4-12a6 6 0 0 0-5.7-4H23.7a6 6 0 0 0-5.7 4z" fill="#4f8cff"/>
+            <rect x="20" y="30" width="24" height="6" rx="3" fill="#0f1115" opacity=".55"/>
+            <circle cx="22" cy="43" r="4.5" fill="#e9ecf1"/>
+            <circle cx="42" cy="43" r="4.5" fill="#e9ecf1"/>
+          </svg>
+        </span>
+        <span class="brand-text">
+          <b>Гаражный учёт</b>
+          <small>локальная база · без интернета</small>
+        </span>
+      </div>
+      <span class="app-version">этап 1</span>
+    </header>
+
+    <main id="view" class="view" aria-live="polite"></main>
+
+    <nav id="tabbar" class="tabbar" aria-label="Разделы">
+      <button class="tab" type="button" data-tab="orders"><span class="tab-icon">🚗</span><span>Заказы</span></button>
+      <button class="tab" type="button" data-tab="stock"><span class="tab-icon">📦</span><span>Склад</span></button>
+      <button class="tab" type="button" data-tab="purchases"><span class="tab-icon">🛒</span><span>Закупки</span></button>
+      <button class="tab" type="button" data-tab="prices"><span class="tab-icon">📚</span><span>Справочники</span></button>
+      <button class="tab" type="button" data-tab="settings"><span class="tab-icon">⚙️</span><span>Настройки</span></button>
+    </nav>
+  </div>
+
+  <div id="fatal" class="fatal hidden">
+    <div class="fatal-card">
+      <h2>Приложение не запустилось</h2>
+      <p id="fatal-message" class="fatal-message"></p>
+      <ul class="fatal-hints">
+        <li>Откройте страницу по <b>https://</b> или через <b>localhost</b> — OPFS недоступен на file://.</li>
+        <li>Используйте современный браузер: Chrome/Edge 108+, Safari 16.4+, Firefox 111+.</li>
+        <li>Приватное окно и «очистка данных сайта» могут отключать хранилище.</li>
+        <li>Если вы только что импортировали базу — проверьте, что файл является <b>garage.db</b>.</li>
+      </ul>
+      <button class="btn btn-primary" id="fatal-reload" type="button">Перезагрузить</button>
+    </div>
+  </div>
+
+  <div id="modal-root"></div>
+  <div id="toast-root" aria-live="polite"></div>
+
+  <noscript>
+    <div class="noscript">Для работы приложения нужен JavaScript.</div>
+  </noscript>
+
+  <script type="module" src="js/main.js"></script>
+</body>
+</html>

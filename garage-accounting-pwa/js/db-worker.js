@@ -1,0 +1,911 @@
+/**
+ * db-worker.js — единственное место, где живут SQLite и бизнес-логика.
+ *
+ * wa-sqlite (asyncify-сборка) + OPFSAnyContextVFS: база лежит в OPFS
+ * в подпапке garage-accounting/garage.db, чтобы не пересечься с другими
+ * приложениями на том же origin (GitHub Pages общий).
+ */
+
+import SQLiteESMFactory from '../vendor/wa-sqlite/dist/wa-sqlite-async.js';
+import * as SQLite from '../vendor/wa-sqlite/src/sqlite-api.js';
+import { OPFSAnyContextVFS } from '../vendor/wa-sqlite/src/OPFSAnyContextVFS.js';
+import { SCHEMA_VERSION, DEFAULT_SETTINGS, DDL } from './schema.js';
+import { round2, num } from './money.js';
+import { foldName } from './names.js';
+
+const DB_DIR = 'garage-accounting';
+const DB_FILE = 'garage.db';
+const DB_PATH = DB_DIR + '/' + DB_FILE;
+const VFS_NAME = 'garage-opfs';
+const RATE_HISTORY_MAX = 400;
+
+/* ------------------------------------------------------------------ */
+/*  Открытие БД                                                       */
+/* ------------------------------------------------------------------ */
+
+let module = null;
+let sqlite3 = null;
+let vfs = null;
+let db = null;
+let bootPromise = null;
+
+async function ensureDb() {
+  if (db) return;
+  if (!bootPromise) {
+    bootPromise = boot().catch((e) => {
+      bootPromise = null;
+      throw e;
+    });
+  }
+  await bootPromise;
+}
+
+async function boot() {
+  if (!sqlite3) {
+    module = await SQLiteESMFactory();
+    sqlite3 = SQLite.Factory(module);
+    vfs = await OPFSAnyContextVFS.create(VFS_NAME, module, {
+      lockPolicy: 'shared+hint'
+    });
+    sqlite3.vfs_register(vfs, true);
+  }
+  await open();
+}
+
+async function open() {
+  db = await sqlite3.open_v2(
+    DB_PATH,
+    SQLite.SQLITE_OPEN_READWRITE | SQLite.SQLITE_OPEN_CREATE,
+    VFS_NAME
+  );
+  await run('PRAGMA foreign_keys = ON');
+  await run('PRAGMA busy_timeout = 5000');
+  await migrate();
+}
+
+async function closeDb() {
+  if (db) {
+    const current = db;
+    db = null;
+    await sqlite3.close(current);
+  }
+  bootPromise = null;
+}
+
+async function migrate() {
+  const version = Number(await scalar('PRAGMA user_version')) || 0;
+  if (version > SCHEMA_VERSION) {
+    throw new Error('База создана более новой версией приложения. Обновите приложение.');
+  }
+  if (version < 1) {
+    await run('BEGIN');
+    try {
+      await run(DDL);
+      await run('PRAGMA user_version = 1');
+      for (const [key, value] of Object.entries(DEFAULT_SETTINGS)) {
+        await run('INSERT OR IGNORE INTO settings(key, value) VALUES(?, ?)', [key, value]);
+      }
+      // Начальный курс фиксируем на сегодня, чтобы заказы задним числом
+      // не прыгали на «самый ранний известный» курс из будущего.
+      const now = new Date().toISOString();
+      await run('UPDATE settings SET value = ? WHERE key = ? AND value = ?', [
+        now,
+        'usd_rate_date',
+        ''
+      ]);
+      await run('INSERT OR IGNORE INTO rate_history(date, rate) VALUES(?, ?)', [
+        todayISO(),
+        Number(DEFAULT_SETTINGS.usd_rate) || 92
+      ]);
+      await run('COMMIT');
+    } catch (e) {
+      try {
+        await run('ROLLBACK');
+      } catch (_) {
+        /* ignore */
+      }
+      throw e;
+    }
+  }
+  // Новые ключи настроек появляются и в уже существующей базе.
+  for (const [key, value] of Object.entries(DEFAULT_SETTINGS)) {
+    await run('INSERT OR IGNORE INTO settings(key, value) VALUES(?, ?)', [key, value]);
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/*  Низкоуровневые помощники                                          */
+/* ------------------------------------------------------------------ */
+
+async function run(sql, params = []) {
+  for await (const stmt of sqlite3.statements(db, sql)) {
+    if (params && params.length) sqlite3.bind_collection(stmt, params);
+    let rc = await sqlite3.step(stmt);
+    while (rc === SQLite.SQLITE_ROW) rc = await sqlite3.step(stmt);
+    if (rc !== SQLite.SQLITE_DONE) throw new Error('SQL: неожиданный код ' + rc);
+  }
+}
+
+async function all(sql, params = []) {
+  const rows = [];
+  for await (const stmt of sqlite3.statements(db, sql)) {
+    if (params && params.length) sqlite3.bind_collection(stmt, params);
+    const names = sqlite3.column_names(stmt).slice();
+    let rc = await sqlite3.step(stmt);
+    while (rc === SQLite.SQLITE_ROW) {
+      const values = sqlite3.row(stmt);
+      const obj = {};
+      for (let i = 0; i < names.length; i++) obj[names[i]] = values[i];
+      rows.push(obj);
+      rc = await sqlite3.step(stmt);
+    }
+    if (rc !== SQLite.SQLITE_DONE) throw new Error('SQL: неожиданный код ' + rc);
+  }
+  return rows;
+}
+
+async function one(sql, params = []) {
+  const rows = await all(sql, params);
+  return rows.length ? rows[0] : null;
+}
+
+async function scalar(sql, params = []) {
+  const row = await one(sql, params);
+  if (!row) return null;
+  const values = Object.values(row);
+  return values.length ? values[0] : null;
+}
+
+async function tx(fn) {
+  await run('BEGIN IMMEDIATE');
+  try {
+    const result = await fn();
+    await run('COMMIT');
+    return result;
+  } catch (e) {
+    try {
+      await run('ROLLBACK');
+    } catch (_) {
+      /* ignore */
+    }
+    throw e;
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/*  Даты и курс                                                       */
+/* ------------------------------------------------------------------ */
+
+function todayISO() {
+  const d = new Date();
+  const mm = String(d.getMonth() + 1).padStart(2, '0');
+  const dd = String(d.getDate()).padStart(2, '0');
+  return `${d.getFullYear()}-${mm}-${dd}`;
+}
+
+function dayFromDate(d) {
+  const mm = String(d.getMonth() + 1).padStart(2, '0');
+  const dd = String(d.getDate()).padStart(2, '0');
+  return `${d.getFullYear()}-${mm}-${dd}`;
+}
+
+/** 'YYYY-MM-DD' (локальная дата) или сегодня; мусор не превращается в валидную дату. */
+function normalizeDay(value) {
+  if (value instanceof Date && !Number.isNaN(value.getTime())) return dayFromDate(value);
+  const m = String(value == null ? '' : value).match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (!m) return todayISO();
+  const y = Number(m[1]);
+  const mo = Number(m[2]);
+  const da = Number(m[3]);
+  const d = new Date(y, mo - 1, da);
+  if (d.getFullYear() !== y || d.getMonth() !== mo - 1 || d.getDate() !== da) return todayISO();
+  return `${m[1]}-${m[2]}-${m[3]}`;
+}
+
+async function getSettings() {
+  const map = Object.assign({}, DEFAULT_SETTINGS);
+  const rows = await all('SELECT key, value FROM settings');
+  for (const row of rows) map[row.key] = row.value;
+  return map;
+}
+
+async function getSetting(key, fallback) {
+  const row = await one('SELECT value FROM settings WHERE key = ?', [key]);
+  return row ? row.value : fallback;
+}
+
+async function setSetting(key, value) {
+  await run('INSERT OR REPLACE INTO settings(key, value) VALUES(?, ?)', [key, String(value)]);
+}
+
+/** Курс на дату: последняя запись ≤ даты, иначе самая ранняя, иначе текущий курс. */
+async function getRateForDate(value) {
+  const day = normalizeDay(value);
+  const before = await one(
+    'SELECT rate FROM rate_history WHERE date <= ? ORDER BY date DESC LIMIT 1',
+    [day]
+  );
+  if (before) return Number(before.rate);
+  const first = await one('SELECT rate FROM rate_history ORDER BY date ASC LIMIT 1');
+  if (first) return Number(first.rate);
+  return Number(await getSetting('usd_rate', DEFAULT_SETTINGS.usd_rate)) || 92;
+}
+
+async function pushRateHistory(rate, when) {
+  const day = normalizeDay(when);
+  const value = Number(rate);
+  const last = await one(
+    'SELECT id, date, rate FROM rate_history ORDER BY date DESC, id DESC LIMIT 1'
+  );
+  if (last && last.date === day) {
+    await run('UPDATE rate_history SET rate = ? WHERE id = ?', [value, last.id]);
+  } else if (last && Number(last.rate) === value) {
+    // Курс не менялся — не растим историю.
+  } else {
+    await run('INSERT INTO rate_history(date, rate) VALUES(?, ?)', [day, value]);
+  }
+  await run(
+    `DELETE FROM rate_history WHERE id NOT IN (
+       SELECT id FROM rate_history ORDER BY date DESC, id DESC LIMIT ${RATE_HISTORY_MAX}
+     )`
+  );
+}
+
+async function setUsdRate(value) {
+  const rate = Number(value);
+  if (!Number.isFinite(rate) || rate <= 0) {
+    throw new Error('Укажите корректный курс (число больше 0)');
+  }
+  const date = new Date().toISOString();
+  await tx(async () => {
+    await setSetting('usd_rate', String(rate));
+    await setSetting('usd_rate_date', date);
+    await pushRateHistory(rate, todayISO());
+  });
+  return { rate, date };
+}
+
+async function listRates() {
+  const rows = await all('SELECT date, rate FROM rate_history ORDER BY date DESC, id DESC');
+  return rows.map((r) => ({ date: r.date, rate: Number(r.rate) }));
+}
+
+/* ------------------------------------------------------------------ */
+/*  Склад                                                             */
+/* ------------------------------------------------------------------ */
+
+async function findStock(name) {
+  const key = foldName(name);
+  const rows = await all('SELECT id, name, qty, avg_price_usd, total_usd FROM stock');
+  return rows.find((row) => foldName(row.name) === key) || null;
+}
+
+async function patronPrice(name) {
+  const key = foldName(name);
+  const rows = await all('SELECT name, price_usd FROM price_patrons');
+  const row = rows.find((item) => foldName(item.name) === key);
+  return row ? Number(row.price_usd) : null;
+}
+
+async function listStock() {
+  const rows = await all('SELECT id, name, qty, avg_price_usd, total_usd FROM stock');
+  return rows
+    .map((r) => ({
+      id: r.id,
+      name: r.name,
+      qty: Number(r.qty),
+      avg_price_usd: Number(r.avg_price_usd),
+      total_usd: Number(r.total_usd),
+      low: Number(r.qty) <= 2
+    }))
+    .sort((a, b) => a.name.localeCompare(b.name, 'ru'));
+}
+
+/** Пополнение склада со средневзвешенной ценой (формула из StockService.add). */
+async function addStock(name, qty, price) {
+  const clean = String(name).trim();
+  const row = await findStock(clean);
+  const q = Number(qty);
+  const p = Number(price);
+  if (row) {
+    const oldQty = Number(row.qty) || 0;
+    const oldAvg = Number(row.avg_price_usd) || 0;
+    const newQty = oldQty + q;
+    const newAvg = newQty > 0 ? round2((oldQty * oldAvg + q * p) / newQty) : round2(p);
+    await run('UPDATE stock SET qty = ?, avg_price_usd = ?, total_usd = ? WHERE id = ?', [
+      newQty,
+      newAvg,
+      round2(newQty * newAvg),
+      row.id
+    ]);
+  } else {
+    await run(
+      'INSERT INTO stock(name, qty, avg_price_usd, total_usd) VALUES(?, ?, ?, ?)',
+      [clean, q, round2(p), round2(q * p)]
+    );
+  }
+}
+
+/**
+ * Списание. Средняя цена не меняется — меняется только остаток.
+ * Если строки нет, создаём её с отрицательным остатком (вариант B):
+ * «минус» виден на складе, а возврат по заказу симметричен списанию.
+ */
+async function writeOffStock(name, qty) {
+  const row = await findStock(name);
+  if (!row) {
+    const price = await patronPrice(name);
+    const avg = round2(price == null ? 0 : price);
+    await run('INSERT INTO stock(name, qty, avg_price_usd, total_usd) VALUES(?, ?, ?, ?)', [
+      String(name).trim(),
+      -qty,
+      avg,
+      round2(-qty * avg)
+    ]);
+    return price == null ? 'missing-noprice' : 'missing';
+  }
+  const oldQty = Number(row.qty) || 0;
+  const avg = Number(row.avg_price_usd) || 0;
+  const newQty = oldQty - Number(qty);
+  await run('UPDATE stock SET qty = ?, total_usd = ? WHERE id = ?', [
+    newQty,
+    round2(newQty * avg),
+    row.id
+  ]);
+  return newQty < 0 ? 'insufficient' : 'ok';
+}
+
+/** Возврат по текущей средней; если строки нет — по цене из прайса. */
+async function returnStock(name, qty) {
+  const row = await findStock(name);
+  if (row) {
+    const avg = Number(row.avg_price_usd) || 0;
+    const newQty = (Number(row.qty) || 0) + Number(qty);
+    await run('UPDATE stock SET qty = ?, total_usd = ? WHERE id = ?', [
+      newQty,
+      round2(newQty * avg),
+      row.id
+    ]);
+    return [];
+  }
+  const price = await patronPrice(name);
+  const avg = round2(price == null ? 0 : price);
+  await run('INSERT INTO stock(name, qty, avg_price_usd, total_usd) VALUES(?, ?, ?, ?)', [
+    String(name).trim(),
+    qty,
+    avg,
+    round2(qty * avg)
+  ]);
+  return avg ? [] : [`${String(name).trim()} — возвращено без цены, проверьте среднюю на «Складе»`];
+}
+
+function aggregateItems(items) {
+  const map = new Map();
+  for (const item of items || []) {
+    const name = String(item && item.name ? item.name : '').trim();
+    const qty = num(item && item.qty);
+    if (!name || qty <= 0) continue;
+    const key = foldName(name);
+    if (!map.has(key)) map.set(key, { name, qty: 0 });
+    map.get(key).qty += qty;
+  }
+  return map;
+}
+
+/** Старые → новые позиции. Возвращает предупреждения (не блокируют сохранение). */
+async function applyStockDelta(oldItems, newItems) {
+  const warnings = [];
+  const oldMap = aggregateItems(oldItems);
+  const newMap = aggregateItems(newItems);
+  const keys = new Set([...oldMap.keys(), ...newMap.keys()]);
+  for (const key of keys) {
+    const oldQty = oldMap.has(key) ? oldMap.get(key).qty : 0;
+    const newQty = newMap.has(key) ? newMap.get(key).qty : 0;
+    const delta = newQty - oldQty;
+    if (!delta) continue;
+    const display = (newMap.get(key) || oldMap.get(key)).name;
+    if (delta > 0) {
+      const result = await writeOffStock(display, delta);
+      if (result === 'missing') {
+        warnings.push(`${display} — нет на складе, создан отрицательный остаток`);
+      } else if (result === 'missing-noprice') {
+        warnings.push(`${display} — нет на складе и нет цены в прайсе, средняя 0`);
+      } else if (result === 'insufficient') {
+        warnings.push(`${display} — остаток ушёл в минус, проверьте склад`);
+      }
+    } else {
+      const more = await returnStock(display, -delta);
+      warnings.push(...more);
+    }
+  }
+  return warnings;
+}
+
+/* ------------------------------------------------------------------ */
+/*  Заказы                                                            */
+/* ------------------------------------------------------------------ */
+
+async function listOrders() {
+  const rows = await all(`
+    SELECT o.id, o.date, o.auto, o.donor_sum, o.rate, o.created_at,
+      COALESCE((SELECT SUM(w.cost) FROM order_works w WHERE w.order_id = o.id), 0) AS works_sum,
+      COALESCE((SELECT SUM(i.total_rub) FROM order_items i WHERE i.order_id = o.id), 0) AS items_rub,
+      COALESCE((SELECT SUM(i.qty * i.price_usd) FROM order_items i WHERE i.order_id = o.id), 0) AS items_usd,
+      (SELECT COUNT(*) FROM order_items i WHERE i.order_id = o.id) AS items_count
+    FROM orders o
+    WHERE o.archived = 0
+    ORDER BY o.date DESC, o.id DESC
+  `);
+  return rows.map((o) => {
+    const works = round2(o.works_sum);
+    const itemsRub = round2(o.items_rub);
+    const donor = round2(o.donor_sum);
+    return {
+      id: o.id,
+      date: o.date,
+      auto: o.auto,
+      donor_sum: donor,
+      rate: Number(o.rate),
+      works_sum: works,
+      items_rub: itemsRub,
+      items_usd: round2(o.items_usd),
+      items_count: Number(o.items_count) || 0,
+      total: round2(works + itemsRub + donor)
+    };
+  });
+}
+
+async function getOrderItems(orderId) {
+  return all('SELECT name, qty, price_usd FROM order_items WHERE order_id = ? ORDER BY id', [
+    orderId
+  ]);
+}
+
+async function getOrder(orderId) {
+  const order = await one(
+    'SELECT id, date, auto, donor_sum, rate, created_at FROM orders WHERE id = ?',
+    [orderId]
+  );
+  if (!order) throw new Error('Заказ не найден');
+  const works = await all('SELECT name, cost FROM order_works WHERE order_id = ? ORDER BY id', [
+    orderId
+  ]);
+  const items = await all(
+    'SELECT name, qty, price_usd, total_rub FROM order_items WHERE order_id = ? ORDER BY id',
+    [orderId]
+  );
+  return {
+    id: order.id,
+    date: order.date,
+    auto: order.auto,
+    donor_sum: Number(order.donor_sum),
+    rate: Number(order.rate),
+    created_at: order.created_at,
+    works: works.map((w) => ({ name: w.name, cost: Number(w.cost) })),
+    items: items.map((i) => ({
+      name: i.name,
+      qty: Number(i.qty),
+      price_usd: Number(i.price_usd),
+      total_rub: Number(i.total_rub)
+    }))
+  };
+}
+
+function normalizeOrderPayload(payload) {
+  const p = payload || {};
+  const date = normalizeDay(p.date);
+  const auto = String(p.auto == null ? '' : p.auto).trim();
+  if (!auto) throw new Error('Укажите автомобиль');
+
+  const works = [];
+  for (const raw of p.works || []) {
+    const name = String(raw && raw.name ? raw.name : '').trim();
+    if (!name) continue;
+    const cost = Number(raw.cost);
+    if (!Number.isFinite(cost) || cost < 0) {
+      throw new Error(`Некорректная стоимость работы «${name}»`);
+    }
+    works.push({ name, cost });
+  }
+  if (!works.length) throw new Error('Добавьте хотя бы одну работу');
+
+  const items = [];
+  for (const raw of p.items || []) {
+    const name = String(raw && raw.name ? raw.name : '').trim();
+    if (!name) continue;
+    const qty = Number(raw.qty);
+    const price = Number(raw.price_usd != null ? raw.price_usd : raw.price);
+    if (!(qty > 0)) throw new Error(`Некорректное количество патрона «${name}»`);
+    if (!Number.isFinite(price) || price < 0) {
+      throw new Error(`Некорректная цена патрона «${name}»`);
+    }
+    items.push({ name, qty, price_usd: price });
+  }
+
+  let donorSum = Number(p.donorSum != null ? p.donorSum : p.donor_sum || 0);
+  if (!Number.isFinite(donorSum) || donorSum < 0) {
+    throw new Error('Некорректная сумма доноров');
+  }
+  donorSum = round2(donorSum);
+
+  return { date, auto, works, items, donorSum };
+}
+
+async function createOrder(payload) {
+  const p = normalizeOrderPayload(payload);
+  return tx(async () => {
+    const rate = await getRateForDate(p.date);
+    await run('INSERT INTO orders(date, auto, donor_sum, rate) VALUES(?, ?, ?, ?)', [
+      p.date,
+      p.auto,
+      p.donorSum,
+      rate
+    ]);
+    const id = Number(await scalar('SELECT last_insert_rowid() AS id'));
+    for (const work of p.works) {
+      await run('INSERT INTO order_works(order_id, name, cost) VALUES(?, ?, ?)', [
+        id,
+        work.name,
+        work.cost
+      ]);
+    }
+    for (const item of p.items) {
+      const totalRub = round2(item.qty * item.price_usd * rate);
+      await run(
+        'INSERT INTO order_items(order_id, name, qty, price_usd, total_rub) VALUES(?, ?, ?, ?, ?)',
+        [id, item.name, item.qty, item.price_usd, totalRub]
+      );
+    }
+    const warnings = await applyStockDelta([], p.items);
+    return { id, rate, warnings };
+  });
+}
+
+async function updateOrder(orderId, payload) {
+  const p = normalizeOrderPayload(payload);
+  const existing = await one('SELECT id FROM orders WHERE id = ?', [orderId]);
+  if (!existing) throw new Error('Заказ не найден');
+  return tx(async () => {
+    const oldItems = await getOrderItems(orderId);
+    const rate = await getRateForDate(p.date);
+    await run('UPDATE orders SET date = ?, auto = ?, donor_sum = ?, rate = ? WHERE id = ?', [
+      p.date,
+      p.auto,
+      p.donorSum,
+      rate,
+      orderId
+    ]);
+    await run('DELETE FROM order_works WHERE order_id = ?', [orderId]);
+    await run('DELETE FROM order_items WHERE order_id = ?', [orderId]);
+    for (const work of p.works) {
+      await run('INSERT INTO order_works(order_id, name, cost) VALUES(?, ?, ?)', [
+        orderId,
+        work.name,
+        work.cost
+      ]);
+    }
+    for (const item of p.items) {
+      const totalRub = round2(item.qty * item.price_usd * rate);
+      await run(
+        'INSERT INTO order_items(order_id, name, qty, price_usd, total_rub) VALUES(?, ?, ?, ?, ?)',
+        [orderId, item.name, item.qty, item.price_usd, totalRub]
+      );
+    }
+    const warnings = await applyStockDelta(oldItems, p.items);
+    return { id: orderId, rate, warnings };
+  });
+}
+
+async function deleteOrder(orderId) {
+  const existing = await one('SELECT id FROM orders WHERE id = ?', [orderId]);
+  if (!existing) throw new Error('Заказ не найден');
+  return tx(async () => {
+    const oldItems = await getOrderItems(orderId);
+    await run('DELETE FROM orders WHERE id = ?', [orderId]);
+    const warnings = await applyStockDelta(oldItems, []);
+    return { warnings };
+  });
+}
+
+/* ------------------------------------------------------------------ */
+/*  Закупки                                                           */
+/* ------------------------------------------------------------------ */
+
+async function listPurchases() {
+  const rows = await all(
+    'SELECT id, date, name, qty, price_usd, total_usd, my_share_rub, rate FROM purchases ORDER BY date DESC, id DESC'
+  );
+  return rows.map((p) => ({
+    id: p.id,
+    date: p.date,
+    name: p.name,
+    qty: Number(p.qty),
+    price_usd: Number(p.price_usd),
+    total_usd: Number(p.total_usd),
+    my_share_rub: Number(p.my_share_rub),
+    rate: Number(p.rate),
+    full_rub: round2(Number(p.total_usd) * Number(p.rate))
+  }));
+}
+
+async function createPurchases(payload) {
+  const p = payload || {};
+  const date = normalizeDay(p.date);
+  const positions = [];
+  for (const raw of p.positions || []) {
+    const name = String(raw && raw.name ? raw.name : '').trim();
+    if (!name) continue;
+    const qty = Number(raw.qty);
+    const price = Number(raw.price_usd != null ? raw.price_usd : raw.price);
+    if (!(qty > 0)) throw new Error(`Некорректное количество «${name}»`);
+    if (!Number.isFinite(price) || price < 0) {
+      throw new Error(`Некорректная цена «${name}»`);
+    }
+    positions.push({ name, qty, price });
+  }
+  if (!positions.length) throw new Error('Добавьте хотя бы одну позицию');
+
+  return tx(async () => {
+    const rate = await getRateForDate(date);
+    for (const pos of positions) {
+      const total = round2(pos.qty * pos.price);
+      const myShare = round2((total * rate) / 2);
+      await run(
+        'INSERT INTO purchases(date, name, qty, price_usd, total_usd, my_share_rub, rate) VALUES(?, ?, ?, ?, ?, ?, ?)',
+        [date, pos.name, pos.qty, pos.price, total, myShare, rate]
+      );
+      await addStock(pos.name, pos.qty, pos.price);
+    }
+    return { count: positions.length, rate };
+  });
+}
+
+/* ------------------------------------------------------------------ */
+/*  Прайсы                                                            */
+/* ------------------------------------------------------------------ */
+
+async function listPatrons() {
+  const rows = await all('SELECT id, name, price_usd FROM price_patrons');
+  return rows
+    .map((r) => ({ id: r.id, name: r.name, price_usd: Number(r.price_usd) }))
+    .sort((a, b) => a.name.localeCompare(b.name, 'ru'));
+}
+
+async function listWorks() {
+  const rows = await all('SELECT id, name, price FROM price_works');
+  return rows
+    .map((r) => ({ id: r.id, name: r.name, price: Number(r.price) }))
+    .sort((a, b) => a.name.localeCompare(b.name, 'ru'));
+}
+
+async function upsertPatron(payload) {
+  const name = String((payload && payload.name) || '').trim();
+  const price = Number(payload && payload.price_usd);
+  const editId = payload && payload.id ? Number(payload.id) : 0;
+  if (!name) throw new Error('Укажите название');
+  if (!Number.isFinite(price) || price < 0) throw new Error('Укажите корректную цену');
+
+  const rows = await all('SELECT id, name FROM price_patrons');
+  const key = foldName(name);
+
+  if (editId) {
+    if (!rows.some((row) => row.id === editId)) throw new Error('Позиция не найдена');
+    if (rows.some((row) => row.id !== editId && foldName(row.name) === key)) {
+      throw new Error('Позиция с таким названием уже есть');
+    }
+    await run('UPDATE price_patrons SET name = ?, price_usd = ? WHERE id = ?', [
+      name,
+      price,
+      editId
+    ]);
+    return { id: editId };
+  }
+
+  const existing = rows.find((row) => foldName(row.name) === key);
+  if (existing) {
+    await run('UPDATE price_patrons SET price_usd = ? WHERE id = ?', [price, existing.id]);
+    return { id: existing.id };
+  }
+  await run('INSERT INTO price_patrons(name, price_usd) VALUES(?, ?)', [name, price]);
+  return { id: Number(await scalar('SELECT last_insert_rowid() AS id')) };
+}
+
+async function upsertWork(payload) {
+  const name = String((payload && payload.name) || '').trim();
+  const price = Number(payload && payload.price);
+  const editId = payload && payload.id ? Number(payload.id) : 0;
+  if (!name) throw new Error('Укажите название');
+  if (!Number.isFinite(price) || price < 0) throw new Error('Укажите корректную цену');
+
+  const rows = await all('SELECT id, name FROM price_works');
+  const key = foldName(name);
+
+  if (editId) {
+    if (!rows.some((row) => row.id === editId)) throw new Error('Позиция не найдена');
+    if (rows.some((row) => row.id !== editId && foldName(row.name) === key)) {
+      throw new Error('Позиция с таким названием уже есть');
+    }
+    await run('UPDATE price_works SET name = ?, price = ? WHERE id = ?', [name, price, editId]);
+    return { id: editId };
+  }
+
+  const existing = rows.find((row) => foldName(row.name) === key);
+  if (existing) {
+    await run('UPDATE price_works SET price = ? WHERE id = ?', [price, existing.id]);
+    return { id: existing.id };
+  }
+  await run('INSERT INTO price_works(name, price) VALUES(?, ?)', [name, price]);
+  return { id: Number(await scalar('SELECT last_insert_rowid() AS id')) };
+}
+
+async function removePatron(id) {
+  await run('DELETE FROM price_patrons WHERE id = ?', [id]);
+  return { ok: true };
+}
+
+async function removeWork(id) {
+  await run('DELETE FROM price_works WHERE id = ?', [id]);
+  return { ok: true };
+}
+
+/* ------------------------------------------------------------------ */
+/*  Настройки                                                         */
+/* ------------------------------------------------------------------ */
+
+async function setRent(value) {
+  const rent = Number(value);
+  if (!Number.isFinite(rent) || rent < 0) {
+    throw new Error('Укажите корректную аренду (число ≥ 0)');
+  }
+  await setSetting('rent_per_month', String(rent));
+  return { rent };
+}
+
+/* ------------------------------------------------------------------ */
+/*  Бэкап: экспорт / импорт                                           */
+/* ------------------------------------------------------------------ */
+
+function hasSqliteHeader(bytes) {
+  const magic = [0x53, 0x51, 0x4c, 0x69, 0x74, 0x65, 0x20, 0x66, 0x6f, 0x72, 0x6d, 0x61, 0x74, 0x20, 0x33, 0x00];
+  if (!bytes || bytes.length < magic.length) return false;
+  for (let i = 0; i < magic.length; i++) if (bytes[i] !== magic[i]) return false;
+  return true;
+}
+
+async function opfsDir(create) {
+  const root = await navigator.storage.getDirectory();
+  return root.getDirectoryHandle(DB_DIR, { create });
+}
+
+async function exportDb() {
+  await ensureDb();
+  await closeDb();
+  try {
+    const dir = await opfsDir(false);
+    const handle = await dir.getFileHandle(DB_FILE);
+    const file = await handle.getFile();
+    return await file.arrayBuffer();
+  } finally {
+    await open();
+  }
+}
+
+async function importDb(buffer) {
+  const bytes = new Uint8Array(buffer);
+  if (!hasSqliteHeader(bytes)) {
+    throw new Error('Это не файл базы SQLite (garage.db).');
+  }
+  await ensureDb();
+  await closeDb();
+  let backup = null;
+  try {
+    const dir = await opfsDir(true);
+    try {
+      const oldHandle = await dir.getFileHandle(DB_FILE);
+      backup = new Uint8Array(await (await oldHandle.getFile()).arrayBuffer());
+    } catch (_) {
+      backup = null;
+    }
+    for (const suffix of ['-journal', '-wal', '-shm']) {
+      try {
+        await dir.removeEntry(DB_FILE + suffix);
+      } catch (_) {
+        /* файла может не быть */
+      }
+    }
+    const handle = await dir.getFileHandle(DB_FILE, { create: true });
+    const writable = await handle.createWritable();
+    await writable.write(bytes);
+    await writable.close();
+
+    await open();
+    const check = await all('PRAGMA integrity_check');
+    const ok = check.length > 0 && String(Object.values(check[0])[0]).toLowerCase() === 'ok';
+    if (!ok) throw new Error('Проверка целостности импортированной базы не прошла.');
+    return { ok: true, bytes: bytes.length };
+  } catch (e) {
+    try {
+      if (backup) {
+        const dir = await opfsDir(true);
+        const handle = await dir.getFileHandle(DB_FILE, { create: true });
+        const writable = await handle.createWritable();
+        await writable.write(backup);
+        await writable.close();
+        await open();
+      }
+    } catch (_) {
+      /* восстановление — best effort */
+    }
+    throw e;
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/*  Сборка состояния для UI                                           */
+/* ------------------------------------------------------------------ */
+
+async function bootstrap() {
+  await ensureDb();
+  const settings = await getSettings();
+  const rates = await listRates();
+  const orders = await listOrders();
+  const stock = await listStock();
+  const purchases = await listPurchases();
+  const patrons = await listPatrons();
+  const works = await listWorks();
+  const version = Number(await scalar('PRAGMA user_version')) || 0;
+  return { settings, rates, orders, stock, purchases, patrons, works, version, dbPath: DB_PATH };
+}
+
+/* ------------------------------------------------------------------ */
+/*  RPC                                                               */
+/* ------------------------------------------------------------------ */
+
+const handlers = {
+  init: () => bootstrap(),
+
+  'rate.forDate': (p) => getRateForDate(p && p.date).then((rate) => ({ rate })),
+
+  'orders.list': () => listOrders(),
+  'orders.get': (p) => getOrder(Number(p && p.id)),
+  'orders.create': (p) => createOrder(p),
+  'orders.update': (p) => updateOrder(Number(p && p.id), p),
+  'orders.remove': (p) => deleteOrder(Number(p && p.id)),
+
+  'stock.list': () => listStock(),
+
+  'purchases.list': () => listPurchases(),
+  'purchases.create': (p) => createPurchases(p),
+
+  'prices.patrons.list': () => listPatrons(),
+  'prices.patrons.upsert': (p) => upsertPatron(p),
+  'prices.patrons.remove': (p) => removePatron(Number(p && p.id)),
+  'prices.works.list': () => listWorks(),
+  'prices.works.upsert': (p) => upsertWork(p),
+  'prices.works.remove': (p) => removeWork(Number(p && p.id)),
+
+  'settings.rates': () => listRates(),
+  'settings.setRent': (p) => setRent(p && p.value),
+  'settings.setRate': (p) => setUsdRate(p && p.value),
+
+  'backup.export': () => exportDb(),
+  'backup.import': (p) => importDb(p && p.buffer)
+};
+
+self.addEventListener('message', async (event) => {
+  const data = event.data || {};
+  const id = data.id;
+  try {
+    const handler = handlers[data.method];
+    if (!handler) throw new Error('Неизвестный метод: ' + data.method);
+    const result = await handler(data.args || {});
+    const transfer = result instanceof ArrayBuffer ? [result] : [];
+    self.postMessage({ id, ok: true, result }, transfer);
+  } catch (e) {
+    self.postMessage({
+      id,
+      ok: false,
+      error: { message: (e && e.message) || String(e) }
+    });
+  }
+});
