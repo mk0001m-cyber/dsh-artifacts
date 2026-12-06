@@ -5,7 +5,7 @@
  * (см. db-worker.js), иначе ON DELETE CASCADE не сработает.
  */
 
-export const SCHEMA_VERSION = 2;
+export const SCHEMA_VERSION = 3;
 
 export const DEFAULT_SETTINGS = {
   rent_per_month: '4000',
@@ -140,4 +140,22 @@ CREATE TABLE IF NOT EXISTS salary_rent_months (
 
 CREATE INDEX IF NOT EXISTS ix_salary_calcs_end ON salary_calcs(period_end);
 CREATE INDEX IF NOT EXISTS ix_salary_rent_month ON salary_rent_months(month);
+`;
+
+/**
+ * Миграция v2 → v3: инвентаризация склада.
+ * qty_delta — изменение остатка на дату; history остаётся для аудита.
+ */
+export const DDL_V3 = `
+CREATE TABLE IF NOT EXISTS stock_adjustments (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  date TEXT NOT NULL,
+  name TEXT NOT NULL,
+  qty_delta REAL NOT NULL,
+  reason TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS ix_stock_adjustments_name ON stock_adjustments(name);
+CREATE INDEX IF NOT EXISTS ix_stock_adjustments_date ON stock_adjustments(date);
 `;

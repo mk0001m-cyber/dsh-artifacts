@@ -29,20 +29,31 @@ export async function render(root, app) {
     list.innerHTML = `
       <div class="empty">
         <b>Закупок пока нет</b>
-        Добавьте позиции — они появятся на складе по средневзвешенной цене.
-        <div><button class="btn btn-primary" id="empty-purchase" type="button">+ Добавить закупку</button></div>
+        Нажмите «+ Закупка» — позиции появятся на складе по средневзвешенной цене.
       </div>`;
-    list.querySelector('#empty-purchase').addEventListener('click', () => openPurchaseForm(app));
   } else {
     list.innerHTML = purchases.map(purchaseCard).join('');
   }
+
+  list.addEventListener('click', async (event) => {
+    const btn = event.target.closest('[data-action]');
+    if (!btn) return;
+    const card = btn.closest('[data-id]');
+    const purchase = card && app.state.purchases.find((p) => p.id === Number(card.dataset.id));
+    if (!purchase) return;
+    if (btn.dataset.action === 'edit') {
+      openPurchaseEdit(app, purchase);
+    } else if (btn.dataset.action === 'delete') {
+      await removePurchaseItem(app, purchase);
+    }
+  });
 
   root.querySelector('#add-purchase').addEventListener('click', () => openPurchaseForm(app));
 }
 
 function purchaseCard(p) {
   return `
-    <article class="purchase-card">
+    <article class="purchase-card" data-id="${p.id}">
       <div class="purchase-top">
         <div class="purchase-name">${escHtml(p.name)}</div>
         <div class="purchase-date">${escHtml(dateRu(p.date))}</div>
@@ -52,12 +63,156 @@ function purchaseCard(p) {
         <span>Курс: <b>${escHtml(formatRate(p.rate))} ₽</b></span>
         <span class="share">Моя доля 50%: ${money(p.my_share_rub)}</span>
       </div>
+      <div class="purchase-actions">
+        <button class="btn btn-sm btn-ghost" type="button" data-action="edit">Изменить</button>
+        <button class="btn btn-sm btn-ghost" type="button" data-action="delete">Удалить</button>
+      </div>
     </article>`;
 }
 
 function formatRate(value) {
   const n = Number(value);
   return Number.isFinite(n) ? n.toLocaleString('ru-RU', { maximumFractionDigits: 4 }) : '—';
+}
+
+async function removePurchaseItem(app, purchase) {
+  const ok = await app.confirm(
+    'Удалить закупку?',
+    `${purchase.name}\n${dateRu(purchase.date)} · ${qtyFmt(purchase.qty)} × ${usd(purchase.price_usd)}\nСклад будет пересчитан по остальным закупкам и заказам.`,
+    { confirmLabel: 'Удалить', danger: true }
+  );
+  if (!ok) return;
+  try {
+    const result = await call('purchases.remove', { id: purchase.id });
+    await app.refresh();
+    app.toast('Закупка удалена');
+    if (result && result.warnings && result.warnings.length) {
+      await app.alert('Обратите внимание', result.warnings);
+    }
+  } catch (e) {
+    app.toast(errorText(e), 'error');
+  }
+}
+
+function openPurchaseEdit(app, purchase) {
+  let rate = num(purchase.rate);
+  let rateSeq = 0;
+
+  const wrapper = document.createElement('div');
+  wrapper.className = 'purchase-edit';
+  wrapper.innerHTML = `
+    <div class="preview">
+      <div class="preview-top">
+        <span>Сумма позиции</span>
+        <b class="preview-total" id="pe-total">0 ₽</b>
+      </div>
+      <div class="preview-rate" id="pe-rate"></div>
+    </div>
+    <div class="card form-section" style="margin-bottom:0">
+      <div class="grid-2">
+        <label class="field"><span>Дата</span><input id="pe-date" type="date" value="${escAttr(purchase.date)}"></label>
+        <label class="field"><span>Курс на дату</span><input id="pe-rate-input" value="${escAttr(formatRate(rate))}" disabled></label>
+      </div>
+      <label class="field"><span>Название</span><input id="pe-name" type="text" autocomplete="off" value="${escAttr(purchase.name)}"></label>
+      <div class="grid-2">
+        <label class="field"><span>Количество</span><input id="pe-qty" type="number" min="1" step="1" inputmode="numeric" value="${escAttr(String(purchase.qty))}"></label>
+        <label class="field"><span>Цена, USD</span><input id="pe-price" type="number" min="0" step="0.01" inputmode="decimal" value="${escAttr(String(purchase.price_usd))}"></label>
+      </div>
+    </div>`;
+
+  const dateInput = wrapper.querySelector('#pe-date');
+  const nameInput = wrapper.querySelector('#pe-name');
+  const qtyInput = wrapper.querySelector('#pe-qty');
+  const priceInput = wrapper.querySelector('#pe-price');
+  const rateInput = wrapper.querySelector('#pe-rate-input');
+  const rateNote = wrapper.querySelector('#pe-rate');
+  const totalEl = wrapper.querySelector('#pe-total');
+
+  function updatePreview() {
+    const qty = num(qtyInput.value);
+    const price = num(priceInput.value);
+    const total = qty * price;
+    totalEl.textContent = money(total * rate);
+    rateInput.value = formatRate(rate);
+    rateNote.textContent = `Курс на ${dateRu(dateInput.value)}: ${formatRate(rate)} ₽. Склад и зарплата будут пересчитаны.`;
+  }
+
+  async function refreshRate() {
+    const token = ++rateSeq;
+    try {
+      const result = await call('rate.forDate', { date: dateInput.value || todayISO() });
+      if (token !== rateSeq) return;
+      rate = num(result && result.rate, rate);
+    } catch (_) {
+      /* воркер всё равно пересчитает */
+    }
+    updatePreview();
+  }
+
+  dateInput.addEventListener('change', refreshRate);
+  qtyInput.addEventListener('input', updatePreview);
+  priceInput.addEventListener('input', updatePreview);
+
+  let modal = null;
+  let saveBtn = null;
+
+  async function save() {
+    const name = nameInput.value.trim();
+    const qty = Number(qtyInput.value);
+    const price = Number(priceInput.value);
+    if (!name) {
+      app.toast('Укажите название', 'error');
+      nameInput.focus();
+      return;
+    }
+    if (!(qty > 0)) {
+      app.toast('Количество должно быть больше 0', 'error');
+      qtyInput.focus();
+      return;
+    }
+    if (!Number.isFinite(price) || price < 0) {
+      app.toast('Укажите корректную цену', 'error');
+      priceInput.focus();
+      return;
+    }
+    if (saveBtn) {
+      saveBtn.disabled = true;
+      saveBtn.textContent = 'Сохранение…';
+    }
+    try {
+      const result = await call('purchases.update', {
+        id: purchase.id,
+        date: dateInput.value || todayISO(),
+        name,
+        qty,
+        price_usd: price
+      });
+      await app.refresh();
+      if (modal) await modal.close();
+      app.toast('Закупка изменена');
+      if (result && result.warnings && result.warnings.length) {
+        await app.alert('Обратите внимание', result.warnings);
+      }
+    } catch (e) {
+      if (saveBtn) {
+        saveBtn.disabled = false;
+        saveBtn.textContent = 'Сохранить';
+      }
+      app.toast(errorText(e), 'error');
+    }
+  }
+
+  modal = app.modal({
+    title: 'Изменить закупку',
+    subtitle: 'Склад будет пересчитан по истории',
+    body: wrapper,
+    actions: [
+      { label: 'Отмена', className: 'btn-ghost', onClick: () => modal && modal.close() },
+      { label: 'Сохранить', className: 'btn-primary', onClick: save }
+    ]
+  });
+  saveBtn = modal.dialog.querySelector('.modal-foot .btn-primary');
+  updatePreview();
 }
 
 async function openPurchaseForm(app) {

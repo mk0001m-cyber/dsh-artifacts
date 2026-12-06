@@ -9,7 +9,7 @@
 import SQLiteESMFactory from '../vendor/wa-sqlite/dist/wa-sqlite-async.js';
 import * as SQLite from '../vendor/wa-sqlite/src/sqlite-api.js';
 import { OPFSAnyContextVFS } from '../vendor/wa-sqlite/src/OPFSAnyContextVFS.js';
-import { SCHEMA_VERSION, DEFAULT_SETTINGS, DDL, DDL_V2 } from './schema.js';
+import { SCHEMA_VERSION, DEFAULT_SETTINGS, DDL, DDL_V2, DDL_V3 } from './schema.js';
 import { round2, num } from './money.js';
 import { foldName } from './names.js';
 import {
@@ -125,6 +125,21 @@ async function migrate() {
     try {
       await run(DDL_V2);
       await run('PRAGMA user_version = 2');
+      await run('COMMIT');
+    } catch (e) {
+      try {
+        await run('ROLLBACK');
+      } catch (_) {
+        /* ignore */
+      }
+      throw e;
+    }
+  }
+  if (version < 3) {
+    await run('BEGIN');
+    try {
+      await run(DDL_V3);
+      await run('PRAGMA user_version = 3');
       await run('COMMIT');
     } catch (e) {
       try {
@@ -685,6 +700,195 @@ async function createPurchases(payload) {
       await addStock(pos.name, pos.qty, pos.price);
     }
     return { count: positions.length, rate };
+  });
+}
+
+/**
+ * Полный пересчёт склада по истории: закупки → списания по заказам.
+ * Нужен после изменения/удаления закупки, иначе средневзвешенная цена
+ * и остатки становятся несогласованными.
+ */
+async function rebuildStock() {
+  const purchases = await all(
+    'SELECT id, date, name, qty, price_usd FROM purchases ORDER BY date, id'
+  );
+  const orderItems = await all(
+    `SELECT o.id AS order_id, o.date, oi.id AS item_id, oi.name, oi.qty
+     FROM order_items oi JOIN orders o ON o.id = oi.order_id
+     ORDER BY o.date, o.id, oi.id`
+  );
+  const adjustments = await all(
+    'SELECT id, date, name, qty_delta FROM stock_adjustments ORDER BY date, id'
+  ).catch(() => []);
+  const patrons = await all('SELECT name, price_usd FROM price_patrons');
+  const patronPriceMap = new Map();
+  for (const p of patrons) patronPriceMap.set(foldName(p.name), Number(p.price_usd) || 0);
+
+  const events = [];
+  for (const p of purchases) {
+    events.push({
+      date: p.date,
+      kind: 0,
+      id: Number(p.id),
+      name: p.name,
+      qty: Number(p.qty),
+      price: Number(p.price_usd),
+      delta: 0
+    });
+  }
+  for (const i of orderItems) {
+    events.push({
+      date: i.date,
+      kind: 1,
+      id: Number(i.order_id) * 100000 + Number(i.item_id),
+      name: i.name,
+      qty: Number(i.qty),
+      price: 0,
+      delta: 0
+    });
+  }
+  for (const a of adjustments) {
+    events.push({
+      date: a.date,
+      kind: 2,
+      id: Number(a.id),
+      name: a.name,
+      qty: 0,
+      price: 0,
+      delta: Number(a.qty_delta)
+    });
+  }
+  events.sort(
+    (a, b) => a.date.localeCompare(b.date) || a.kind - b.kind || a.id - b.id
+  );
+
+  const stock = new Map();
+  for (const ev of events) {
+    const key = foldName(ev.name);
+    if (!key) continue;
+    let row = stock.get(key);
+    if (ev.kind === 0) {
+      const oldQty = row ? row.qty : 0;
+      const oldAvg = row ? row.avg : 0;
+      const newQty = oldQty + ev.qty;
+      const newAvg = newQty > 0 ? round2((oldQty * oldAvg + ev.qty * ev.price) / newQty) : round2(ev.price);
+      stock.set(key, { name: row ? row.name : ev.name, qty: newQty, avg: newAvg });
+    } else {
+      if (!row) {
+        row = { name: ev.name, qty: 0, avg: patronPriceMap.get(key) || 0 };
+        stock.set(key, row);
+      }
+      if (ev.kind === 1) row.qty -= ev.qty;
+      else row.qty += ev.delta;
+    }
+  }
+
+  await run('DELETE FROM stock');
+  for (const row of stock.values()) {
+    const qty = Number(row.qty) || 0;
+    const avg = Number(row.avg) || 0;
+    await run('INSERT INTO stock(name, qty, avg_price_usd, total_usd) VALUES(?, ?, ?, ?)', [
+      row.name,
+      qty,
+      avg,
+      round2(qty * avg)
+    ]);
+  }
+}
+
+async function getPurchase(id) {
+  const row = await one(
+    'SELECT id, date, name, qty, price_usd, total_usd, my_share_rub, rate FROM purchases WHERE id = ?',
+    [id]
+  );
+  return row || null;
+}
+
+function salaryPeriodWarning(dates) {
+  return getLastSalaryEnd().then((lastEnd) => {
+    if (!lastEnd) return [];
+    const hit = dates.some((date) => date && date <= lastEnd);
+    return hit
+      ? ['Закупка входит в уже рассчитанный период зарплаты — прошлые квитки не изменятся.']
+      : [];
+  });
+}
+
+async function updatePurchase(id, payload) {
+  const p = payload || {};
+  const existing = await getPurchase(Number(id));
+  if (!existing) throw new Error('Закупка не найдена');
+  const date = normalizeDay(p.date);
+  const name = String(p.name || '').trim();
+  const qty = Number(p.qty);
+  const price = Number(p.price_usd != null ? p.price_usd : p.price);
+  if (!name) throw new Error('Укажите название патрона');
+  if (!(qty > 0)) throw new Error('Количество должно быть больше 0');
+  if (!Number.isFinite(price) || price < 0) throw new Error('Укажите корректную цену');
+
+  const warnings = await salaryPeriodWarning([existing.date, date]);
+  return tx(async () => {
+    const rate = await getRateForDate(date);
+    const total = round2(qty * price);
+    const myShare = round2((total * rate) / 2);
+    await run(
+      'UPDATE purchases SET date = ?, name = ?, qty = ?, price_usd = ?, total_usd = ?, my_share_rub = ?, rate = ? WHERE id = ?',
+      [date, name, qty, price, total, myShare, rate, existing.id]
+    );
+    await rebuildStock();
+    return { id: existing.id, rate, warnings };
+  });
+}
+
+async function removePurchase(id) {
+  const existing = await getPurchase(Number(id));
+  if (!existing) throw new Error('Закупка не найдена');
+  const warnings = await salaryPeriodWarning([existing.date]);
+  return tx(async () => {
+    await run('DELETE FROM purchases WHERE id = ?', [existing.id]);
+    await rebuildStock();
+    return { warnings };
+  });
+}
+
+async function listStockAdjustments(name) {
+  const rows = await all(
+    'SELECT id, date, name, qty_delta, reason, created_at FROM stock_adjustments ORDER BY date DESC, id DESC'
+  );
+  const key = name ? foldName(name) : null;
+  return rows
+    .filter((row) => !key || foldName(row.name) === key)
+    .map((row) => ({
+      id: row.id,
+      date: row.date,
+      name: row.name,
+      qty_delta: Number(row.qty_delta),
+      reason: row.reason,
+      created_at: row.created_at
+    }));
+}
+
+async function adjustStock(payload) {
+  const p = payload || {};
+  const name = String(p.name || '').trim();
+  if (!name) throw new Error('Укажите название позиции');
+  const date = normalizeDay(p.date || todayISO());
+  const actual = Number(p.actualQty);
+  if (!Number.isFinite(actual) || actual < 0) {
+    throw new Error('Фактический остаток должен быть числом ≥ 0');
+  }
+  const reason = String(p.reason || '').trim().slice(0, 200) || 'Инвентаризация';
+  return tx(async () => {
+    const row = await findStock(name);
+    const before = row ? Number(row.qty) || 0 : 0;
+    const delta = round2(actual - before);
+    if (!delta) throw new Error('Фактический остаток не отличается от текущего');
+    await run(
+      'INSERT INTO stock_adjustments(date, name, qty_delta, reason, created_at) VALUES(?, ?, ?, ?, ?)',
+      [date, name, delta, reason, new Date().toISOString()]
+    );
+    await rebuildStock();
+    return { name, before, after: actual, delta, date, reason };
   });
 }
 
@@ -1471,9 +1675,13 @@ const handlers = {
   'orders.remove': (p) => deleteOrder(Number(p && p.id)),
 
   'stock.list': () => listStock(),
+  'stock.adjust': (p) => adjustStock(p),
+  'stock.adjustments': (p) => listStockAdjustments(p && p.name),
 
   'purchases.list': () => listPurchases(),
   'purchases.create': (p) => createPurchases(p),
+  'purchases.update': (p) => updatePurchase(p && p.id, p),
+  'purchases.remove': (p) => removePurchase(p && p.id),
 
   'salary.preview': (p) => salaryPreview(p && p.extraMonths, p && p.paid),
   'salary.commit': (p) =>

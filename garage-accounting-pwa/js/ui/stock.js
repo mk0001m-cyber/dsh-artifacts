@@ -1,4 +1,5 @@
-import { escHtml, escAttr, usd, qty as qtyFmt } from '../format.js';
+import { call } from '../db.js';
+import { escHtml, escAttr, usd, qty as qtyFmt, dateRu, todayISO, num, errorText } from '../format.js';
 
 export async function render(root, app) {
   const stock = app.state.stock;
@@ -51,7 +52,122 @@ export async function render(root, app) {
   }
 
   search.addEventListener('input', () => paint(search.value));
+  table.addEventListener('click', (event) => {
+    const btn = event.target.closest('[data-adjust]');
+    if (!btn) return;
+    openAdjust(app, btn.dataset.adjust).catch((e) => app.toast(errorText(e), 'error'));
+  });
   paint('');
+}
+
+async function openAdjust(app, name) {
+  const item = app.state.stock.find((row) => String(row.name).toLowerCase() === String(name).toLowerCase());
+  const current = item ? Number(item.qty) : 0;
+  const wrapper = document.createElement('div');
+  wrapper.innerHTML = `
+    <div class="preview">
+      <div class="preview-top">
+        <span>Сейчас на складе</span>
+        <b>${qtyFmt(current)} шт.</b>
+      </div>
+      <div class="preview-rate" id="adj-preview">Введите фактический остаток</div>
+    </div>
+    <div class="card form-section" style="margin-bottom:0">
+      <div class="grid-2">
+        <label class="field"><span>Дата</span><input id="adj-date" type="date" value="${todayISO()}"></label>
+        <label class="field"><span>Фактический остаток, шт.</span><input id="adj-qty" type="number" min="0" step="1" inputmode="numeric" value="${escAttr(String(current))}"></label>
+      </div>
+      <label class="field"><span>Причина</span><input id="adj-reason" type="text" maxlength="200" placeholder="Инвентаризация, порча, ошибка…"></label>
+    </div>
+    <div class="card form-section" style="margin:10px 0 0">
+      <div class="card-title">История корректировок</div>
+      <div id="adj-history" class="rate-note">Загрузка…</div>
+    </div>`;
+
+  const qtyInput = wrapper.querySelector('#adj-qty');
+  const preview = wrapper.querySelector('#adj-preview');
+  const historyEl = wrapper.querySelector('#adj-history');
+  const dateInput = wrapper.querySelector('#adj-date');
+  const reasonInput = wrapper.querySelector('#adj-reason');
+
+  function updatePreview() {
+    const actual = num(qtyInput.value);
+    const delta = actual - current;
+    if (!Number.isFinite(actual) || actual < 0) {
+      preview.textContent = 'Остаток должен быть ≥ 0';
+      return;
+    }
+    preview.textContent =
+      Math.abs(delta) < 0.005
+        ? 'Остаток не изменится'
+        : `Изменение: ${delta > 0 ? '+' : ''}${qtyFmt(delta)} шт. Склад будет пересчитан.`;
+  }
+
+  qtyInput.addEventListener('input', updatePreview);
+  updatePreview();
+
+  try {
+    const rows = await call('stock.adjustments', { name });
+    historyEl.innerHTML = rows.length
+      ? rows
+          .slice(0, 5)
+          .map(
+            (r) =>
+              `<div class="history-row"><span>${escHtml(dateRu(r.date))} · ${escHtml(
+                r.reason || 'Инвентаризация'
+              )}</span><b>${r.qty_delta > 0 ? '+' : ''}${qtyFmt(r.qty_delta)} шт.</b></div>`
+          )
+          .join('')
+      : 'Корректировок ещё не было';
+  } catch (_) {
+    historyEl.textContent = 'История недоступна';
+  }
+
+  let modal = null;
+  let saveBtn = null;
+
+  async function save() {
+    const actual = Number(qtyInput.value);
+    if (!Number.isFinite(actual) || actual < 0) {
+      app.toast('Остаток должен быть числом ≥ 0', 'error');
+      qtyInput.focus();
+      return;
+    }
+    if (saveBtn) {
+      saveBtn.disabled = true;
+      saveBtn.textContent = 'Сохранение…';
+    }
+    try {
+      const result = await call('stock.adjust', {
+        name,
+        date: dateInput.value || todayISO(),
+        actualQty: actual,
+        reason: reasonInput.value.trim()
+      });
+      await app.refresh();
+      if (modal) await modal.close();
+      app.toast(
+        `Остаток скорректирован: ${result.delta > 0 ? '+' : ''}${qtyFmt(result.delta)} шт.`
+      );
+    } catch (e) {
+      if (saveBtn) {
+        saveBtn.disabled = false;
+        saveBtn.textContent = 'Сохранить';
+      }
+      app.toast(errorText(e), 'error');
+    }
+  }
+
+  modal = app.modal({
+    title: 'Инвентаризация',
+    subtitle: name,
+    body: wrapper,
+    actions: [
+      { label: 'Отмена', className: 'btn-ghost', onClick: () => modal && modal.close() },
+      { label: 'Сохранить', className: 'btn-primary', onClick: save }
+    ]
+  });
+  saveBtn = modal.dialog.querySelector('.modal-foot .btn-primary');
 }
 
 function stockRow(item) {
@@ -63,7 +179,9 @@ function stockRow(item) {
       : 'Остаток на складе';
   return `
     <div class="stock-row">
-      <div class="stock-name">${escHtml(item.name)}</div>
+      <div class="stock-name"><span>${escHtml(item.name)}</span><button class="icon-btn" type="button" data-adjust="${escAttr(
+        item.name
+      )}" title="Инвентаризация" aria-label="Инвентаризация">⚖️</button></div>
       <div class="stock-qty ${cls}" title="${escAttr(title)}">${qtyFmt(qtyValue)} шт.</div>
       <div class="stock-meta">
         <span>Средняя <b>${usd(item.avg_price_usd)}</b></span>
