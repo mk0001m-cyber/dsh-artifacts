@@ -56,7 +56,6 @@ export function buildDashboardData(input) {
         orders: 0,
         works: 0,
         worksRev: 0,
-        itemsRev: 0,
         donorRev: 0,
         autoRevenue: new Map(),
         workRevenue: new Map(),
@@ -68,20 +67,21 @@ export function buildDashboardData(input) {
     let orderRevenue = 0;
     for (const w of worksByOrder.get(order.id) || []) {
       const cost = num(w.cost);
+      const myShare = foldName(w.name) === 'ремни' ? round2(cost / 2) : round2(cost);
       bucket.works += 1;
-      bucket.worksRev += cost;
-      orderRevenue += cost;
+      bucket.worksRev += myShare;
+      orderRevenue += myShare;
       const name = String(w.name == null ? '' : w.name).trim();
       if (!bucket.workRevenue.has(name)) bucket.workRevenue.set(name, { revenue: 0, count: 0 });
       const wr = bucket.workRevenue.get(name);
-      wr.revenue += cost;
+      wr.revenue += myShare;
       wr.count += 1;
     }
     for (const it of itemsByOrder.get(order.id) || []) {
+      // Патроны не входят в мою долю: это не личный заработок.
+      // Оставляем их только для справочной маржи и ABC склада.
       const revenue = num(it.total_rub);
       const qty = num(it.qty);
-      bucket.itemsRev += revenue;
-      orderRevenue += revenue;
       const key = foldName(it.name);
       if (!bucket.patrons.has(key)) {
         bucket.patrons.set(key, { name: String(it.name || '').trim(), qty: 0, revenue: 0 });
@@ -137,7 +137,6 @@ export function buildDashboardData(input) {
     totalOrders: 0,
     totalWorks: 0,
     worksRev: 0,
-    itemsRev: 0,
     donorRev: 0,
     autoRevenue: new Map(),
     workRevenue: new Map(),
@@ -151,7 +150,6 @@ export function buildDashboardData(input) {
     ctx.totalOrders += b.orders;
     ctx.totalWorks += b.works;
     ctx.worksRev += b.worksRev;
-    ctx.itemsRev += b.itemsRev;
     ctx.donorRev += b.donorRev;
     ctx.monthlyRevenue.push({ label: b.label, ts: b.ts, revenue: round2(b.revenue) });
     for (const [name, value] of b.autoRevenue) addTo(ctx.autoRevenue, name, value);
@@ -186,7 +184,6 @@ export function buildDashboardData(input) {
 
   const revenueBreakdown = {
     works: round2(ctx.worksRev),
-    items: round2(ctx.itemsRev),
     donor: round2(ctx.donorRev)
   };
 

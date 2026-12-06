@@ -12,7 +12,7 @@ export async function renderDashboard(body, app) {
       <div>
         <div class="section-title">Аналитика</div>
         <h3>Дашборд</h3>
-        <p class="muted" id="dash-period">Вся история</p>
+        <p class="muted">Только моя доля · <span id="dash-period">Вся история</span></p>
       </div>
       <div class="period-chips" id="dash-chips">
         <button class="p-chip active" type="button" data-type="all">Всё</button>
@@ -155,7 +155,7 @@ export async function renderDashboard(body, app) {
         : 0;
       compareEl.innerHTML = `<div class="compare-banner">
         📊 В сравнении с <b>${escHtml(compare.label)}</b>:
-        выручка <span class="${pct >= 0 ? 'up' : 'down'}">${pct >= 0 ? '+' : '−'}${Math.abs(pct).toFixed(0)}%</span>
+        моя доля <span class="${pct >= 0 ? 'up' : 'down'}">${pct >= 0 ? '+' : '−'}${Math.abs(pct).toFixed(0)}%</span>
         <b>${formatMoney(data.totalRevenue)} ₽</b> против <b>${formatMoney(compare.totalRevenue)} ₽</b>
         · заказов: <b>${data.totalOrders}</b> против <b>${compare.totalOrders}</b>
       </div>`;
@@ -166,7 +166,7 @@ export async function renderDashboard(body, app) {
     const cmpAvg = compare ? compare.totalRevenue / Math.max(compare.totalOrders, 1) : null;
     dashBody.innerHTML = `
       <div class="dash-kpis">
-        <div class="dash-kpi revenue"><div class="l">Выручка</div><div class="v">${formatMoney(
+        <div class="dash-kpi revenue"><div class="l">Моя доля</div><div class="v">${formatMoney(
           data.totalRevenue
         )} <small>₽</small></div><div class="d">${
           compare ? deltaPct(data.totalRevenue, compare.totalRevenue) + ' <span class="muted">к ' + escHtml(compare.label) + '</span>' : ''
@@ -175,39 +175,40 @@ export async function renderDashboard(body, app) {
           compare ? deltaAbs(data.totalOrders, compare.totalOrders) + ' <span class="muted">к ' + escHtml(compare.label) + '</span>' : ''
         }</div></div>
         <div class="dash-kpi works"><div class="l">Выполнено работ</div><div class="v">${data.totalWorks}</div><div class="d"></div></div>
-        <div class="dash-kpi avg"><div class="l">Средний чек</div><div class="v">${formatMoney(
+        <div class="dash-kpi avg"><div class="l">Средняя доля</div><div class="v">${formatMoney(
           data.avgOrder
         )} <small>₽</small></div><div class="d">${compare ? deltaPct(data.avgOrder, cmpAvg) : ''}</div></div>
       </div>
 
       <div class="dash-grid">
         <section class="card dash-card wide">
-          <div class="card-title">📈 Выручка по месяцам</div>
+          <div class="card-title">📈 Моя доля по месяцам</div>
           <div class="bar-chart" id="dash-chart"></div>
         </section>
         <section class="card dash-card">
-          <div class="card-title">💠 Источники выручки</div>
+          <div class="card-title">💠 Источники моей доли</div>
           <div class="donut-wrap">
             <div class="donut" id="dash-donut"><div class="donut-center" id="dash-donut-total"></div></div>
             <ul class="legend" id="dash-legend"></ul>
           </div>
+          <div class="rate-note">Патроны не входят в мою долю — их маржа показана отдельно ниже.</div>
         </section>
       </div>
 
       <div class="dash-grid">
         <section class="card dash-card">
-          <div class="card-title">🏆 Топ автомобилей</div>
+          <div class="card-title">🏆 Топ автомобилей по моей доле</div>
           <ul class="top-list" id="dash-top-auto"></ul>
         </section>
         <section class="card dash-card">
-          <div class="card-title">🔧 Топ работ</div>
+          <div class="card-title">🔧 Топ работ по моей доле</div>
           <ul class="top-list" id="dash-top-works"></ul>
         </section>
       </div>
 
       <div class="dash-grid">
         <section class="card dash-card wide">
-          <div class="card-title">🎯 Маржа по патронам</div>
+          <div class="card-title">🎯 Маржа по патронам <span class="muted small">справочно, не в моей доле</span></div>
           <div id="dash-margin"></div>
         </section>
         <section class="card dash-card">
@@ -254,7 +255,7 @@ export async function renderDashboard(body, app) {
 
   function renderBreakdown(breakdown) {
     const b = breakdown || {};
-    const total = (b.works || 0) + (b.items || 0) + (b.donor || 0);
+    const total = (b.works || 0) + (b.donor || 0);
     const donut = body.querySelector('#dash-donut');
     const totalEl = body.querySelector('#dash-donut-total');
     const legend = body.querySelector('#dash-legend');
@@ -265,12 +266,10 @@ export async function renderDashboard(body, app) {
       return;
     }
     const pW = (b.works / total) * 100;
-    const pI = pW + (b.items / total) * 100;
-    donut.style.background = `conic-gradient(var(--primary) 0 ${pW}%, var(--green) ${pW}% ${pI}%, var(--amber) ${pI}% 100%)`;
+    donut.style.background = `conic-gradient(var(--primary) 0 ${pW}%, var(--amber) ${pW}% 100%)`;
     totalEl.textContent = formatMoney(total) + ' ₽';
     const rows = [
-      ['Работы', b.works, 'var(--primary)'],
-      ['Патроны', b.items, 'var(--green)'],
+      ['Работы (моя доля)', b.works, 'var(--primary)'],
       ['Доноры', b.donor, 'var(--amber)']
     ];
     legend.innerHTML = rows
