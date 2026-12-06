@@ -6,8 +6,8 @@
       "title": "Гаражный учёт — PWA (этапы 1–4)",
       "kind": "html",
       "createdAt": "2026-12-05T16:16:33.175Z",
-      "updatedAt": "2026-12-06T14:26:33.872Z",
-      "rev": 16,
+      "updatedAt": "2026-12-06T14:41:50.306Z",
+      "rev": 17,
       "files": [
         "README.md",
         "css/styles.css",
@@ -45,7 +45,7 @@
         "vendor/wa-sqlite/src/sqlite-api.js",
         "vendor/wa-sqlite/src/sqlite-constants.js"
       ],
-      "description": "1.7.0 — фото автомобиля (главное + до 6 дополнительных) и год выпуска; схема v4, фото в SQLite и бэкапах."
+      "description": "1.7.1 — быстрые работы в настройках, все работы показываются чипсами в форме заказа."
     }
   },
   "tombstones": [

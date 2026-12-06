@@ -500,6 +500,8 @@ label.field > span { font-size: 11px; font-weight: 700; color: var(--muted); tex
 }
 .chip:hover { border-color: var(--primary); color: var(--primary); }
 .chip.selected { background: var(--primary); border-color: var(--primary); color: #06101f; }
+.chip-static { cursor: default; }
+.chip-static:hover { border-color: var(--border); color: var(--text); }
 
 .check-row {
   display: flex;

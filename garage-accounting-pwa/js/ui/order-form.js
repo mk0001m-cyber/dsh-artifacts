@@ -336,7 +336,7 @@ export async function openOrderForm(app, orderId = null, options = {}) {
   }
 
   function renderChips() {
-    const popular = app.state.works.slice(0, 14);
+    const popular = app.state.works;
     chips.innerHTML = popular
       .map(
         (w) =>
