@@ -189,7 +189,10 @@ function bossReportText(report) {
   lines.push(`Доля с ремней: ${signedMoney(slip.shareJ)}`);
   lines.push(`Доноры: ${signedMoney(slip.donorTotal)}`);
   lines.push(`Начислено: ${money(slip.accrued)}`);
-  if (slip.rentAmount) lines.push(`Аренда: −${money(slip.rentAmount)}`);
+  if (slip.rentAmount) {
+    const months = (slip.rentMonths || []).join(', ');
+    lines.push(`Аренда${months ? ` за ${months}` : ''}: −${money(slip.rentAmount)}`);
+  }
   if (slip.paidAmount) lines.push(`Аванс: −${money(slip.paidAmount)}`);
   lines.push(`Итого к выплате: ${money(slip.totalFinal)}`);
   return lines.join('\n');
@@ -286,7 +289,11 @@ async function renderBossReport(body, app) {
           <div class="report-line"><span>Начислено</span><b>${money(slip.accrued)}</b></div>
           ${
             slip.rentAmount
-              ? `<div class="report-line"><span>Аренда</span><b>−${money(slip.rentAmount)}</b></div>`
+              ? `<div class="report-line"><span>Аренда${
+                  slip.rentMonths && slip.rentMonths.length
+                    ? ` за ${escHtml(slip.rentMonths.join(', '))}`
+                    : ''
+                }</span><b>−${money(slip.rentAmount)}</b></div>`
               : ''
           }
           ${
