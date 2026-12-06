@@ -73,7 +73,7 @@ async function renderSalary(body, app) {
         <label class="field">
           <span>Дополнительные месяцы аренды</span>
           <input id="sal-extra" type="text" autocomplete="off"
-                 placeholder="например: октябрь 2026, ноябрь 2026">
+                 placeholder="например: октябрь 2026">
         </label>
         <label class="field">
           <span>Уже выплачено (аванс), ₽</span>
@@ -101,11 +101,11 @@ async function renderSalary(body, app) {
     <div id="sal-preview"></div>
 
     <div class="form-actions">
-      <button class="btn btn-danger" id="sal-undo" type="button" ${last ? '' : 'disabled'}>
-        Отменить последний расчёт
+      <button class="btn btn-ghost" id="sal-undo" type="button" title="Отменить последний расчёт" ${last ? '' : 'disabled'}>
+        Отменить расчёт
       </button>
-      <button class="btn btn-primary" id="sal-commit" type="button" disabled>
-        Зафиксировать расчёт
+      <button class="btn btn-primary" id="sal-commit" type="button" title="Зафиксировать расчёт" disabled>
+        Зафиксировать
       </button>
     </div>
   `;

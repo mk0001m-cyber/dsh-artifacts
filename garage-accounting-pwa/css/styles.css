@@ -388,12 +388,23 @@ label.field > span { font-size: 11px; font-weight: 700; color: var(--muted); tex
 .form-section { margin-bottom: 12px; }
 .form-actions {
   display: flex;
-  gap: 10px;
+  flex-direction: row;
+  gap: 8px;
   margin-top: 4px;
   padding-top: 12px;
   border-top: 1px solid var(--border);
 }
-.form-actions .btn { flex: 1; }
+.form-actions .btn {
+  flex: 1 1 0;
+  min-width: 0;
+  width: auto;
+  min-height: 42px;
+  padding: 8px 10px;
+  font-size: 12.5px;
+  line-height: 1.2;
+  white-space: normal;
+  text-align: center;
+}
 
 .work-row {
   display: grid;

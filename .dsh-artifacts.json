@@ -6,8 +6,8 @@
       "title": "Гаражный учёт — PWA (этапы 1–4)",
       "kind": "html",
       "createdAt": "2026-12-05T16:16:33.175Z",
-      "updatedAt": "2026-12-05T17:21:03.364Z",
-      "rev": 5,
+      "updatedAt": "2026-12-06T02:01:33.719Z",
+      "rev": 6,
       "files": [
         "README.md",
         "css/styles.css",
@@ -44,7 +44,7 @@
         "vendor/wa-sqlite/src/sqlite-api.js",
         "vendor/wa-sqlite/src/sqlite-constants.js"
       ],
-      "description": "PWA «Гаражный учёт»: заказы, склад, закупки, курс, зарплата, квитки, дашборд, ABC, архив, быстрый ввод. Одна кнопка добавления заказа."
+      "description": "Исправлена адаптивность кнопок на странице «Деньги»: компактные, в одну строку, с короткими подписями."
     }
   },
   "tombstones": [
