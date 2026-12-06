@@ -8,7 +8,7 @@ import * as moneyView from './ui/money.js';
 import * as pricesView from './ui/prices.js';
 import * as settingsView from './ui/settings.js';
 
-const APP_VERSION = '1.3.3 · этап 4';
+const APP_VERSION = '1.3.4 · этап 4';
 
 const views = {
   orders: ordersView,
@@ -314,11 +314,17 @@ async function boot() {
   const wantQuick = initial === 'quick';
   app.active = views[initial] ? initial : 'orders';
   updateTabs();
+  if (wantQuick) {
+    history.replaceState({ tab: 'orders', root: true }, '', '#orders');
+    history.pushState({ tab: 'orders', guard: true }, '', '#orders');
+  } else {
+    history.replaceState({ tab: app.active, root: true }, '', location.href);
+    history.pushState({ tab: app.active, guard: true }, '', location.href);
+  }
   document.getElementById('boot').classList.add('hidden');
   document.getElementById('app').classList.remove('hidden');
   await renderActive();
   if (wantQuick) {
-    history.replaceState(null, '', '#orders');
     openOrderForm(app, null, { quick: true }).catch((e) => toast(errorText(e), 'error'));
   }
 }
@@ -347,6 +353,20 @@ document.addEventListener('DOMContentLoaded', () => {
     }
     if (activeModalClose) {
       activeModalClose();
+      return;
+    }
+    const state = event.state;
+    if (state && state.root) {
+      try {
+        window.close();
+      } catch (_) {
+        /* браузер может запретить закрытие */
+      }
+      setTimeout(() => {
+        if (!document.hidden) {
+          toast('Нажмите «Назад» ещё раз, чтобы выйти');
+        }
+      }, 80);
     }
   });
 
