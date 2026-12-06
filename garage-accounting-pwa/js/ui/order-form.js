@@ -49,7 +49,7 @@ export async function openOrderForm(app, orderId = null, options = {}) {
   const stockMap = new Map();
   for (const s of app.state.stock) stockMap.set(String(s.name).trim().toLowerCase(), s);
 
-  let rate = num(order && order.rate, num(app.state.settings.usd_rate, 92));
+  let rate = num(order && order.rate, 92);
   let rateSeq = 0;
 
   const initialAuto = source ? splitAuto(source.auto, brands) : { brand: draft?.brand || '', model: draft?.model || '' };
@@ -67,21 +67,13 @@ export async function openOrderForm(app, orderId = null, options = {}) {
         <div><small>Патроны</small><b id="of-items-sum">0 ₽</b></div>
         <div><small>Доноры</small><b id="of-donors-sum">0 ₽</b></div>
       </div>
-      <div class="preview-rate" id="of-rate-note"></div>
     </div>
 
     <div class="card form-section">
-      <div class="card-title">Дата и автомобиль <span class="rate-badge" id="of-rate-badge">1 $ = ${escHtml(
-        formatRate(rate)
-      )} ₽</span></div>
-      <div class="grid-2">
-        <label class="field"><span>Дата</span><input id="of-date" type="date" value="${escAttr(
-          editing ? order.date : template ? todayISO() : draft?.date || todayISO()
-        )}"></label>
-        <label class="field"><span>Курс на дату</span><input id="of-rate" value="${escAttr(
-          formatRate(rate)
-        )}" disabled></label>
-      </div>
+      <div class="card-title">Дата и автомобиль</div>
+      <label class="field"><span>Дата</span><input id="of-date" type="date" value="${escAttr(
+        editing ? order.date : template ? todayISO() : draft?.date || todayISO()
+      )}"></label>
       <div class="grid-2" style="margin-top:10px">
         <label class="field"><span>Марка</span><input id="of-brand" list="of-brand-list" autocomplete="off" placeholder="Марка" value="${escAttr(
           initialAuto.brand
@@ -129,9 +121,6 @@ export async function openOrderForm(app, orderId = null, options = {}) {
   const patronDatalist = wrapper.querySelector('#of-patron-list');
   const donorOn = wrapper.querySelector('#of-donor-on');
   const donorSum = wrapper.querySelector('#of-donor-sum');
-  const rateBadge = wrapper.querySelector('#of-rate-badge');
-  const rateInput = wrapper.querySelector('#of-rate');
-  const rateNote = wrapper.querySelector('#of-rate-note');
 
   brandDatalist.innerHTML = brands
     .map((b) => `<option value="${escAttr(b)}"></option>`)
@@ -392,9 +381,6 @@ export async function openOrderForm(app, orderId = null, options = {}) {
     wrapper.querySelector('#of-items-sum').textContent = money(itemsRub);
     wrapper.querySelector('#of-donors-sum').textContent = money(donor);
     wrapper.querySelector('#of-total').textContent = money(total);
-    rateBadge.textContent = `1 $ = ${formatRate(rate)} ₽`;
-    rateInput.value = formatRate(rate);
-    rateNote.textContent = `Курс на ${dateRu(dateInput.value)} берётся из истории; в заказе фиксируется эта же цифра.`;
     for (const row of itemRows.querySelectorAll('.item-row')) {
       const q = num(row.querySelector('.item-qty').value);
       const p = num(row.querySelector('.item-price').value);
@@ -617,11 +603,4 @@ export async function openOrderForm(app, orderId = null, options = {}) {
   saveBtn = modal.dialog.querySelector('.modal-foot .btn-primary');
   if (draftRestored) app.toast('Черновик заказа восстановлен');
   refreshRate();
-}
-
-function formatRate(value) {
-  const n = Number(value);
-  return Number.isFinite(n)
-    ? n.toLocaleString('ru-RU', { maximumFractionDigits: 4 })
-    : '—';
 }

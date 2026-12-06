@@ -1,13 +1,9 @@
 import { call } from '../db.js';
-import { escHtml, money, dateRu, dateTimeRu, num, plural, todayISO, errorText } from '../format.js';
+import { escHtml, money, dateRu, num, plural, todayISO, errorText } from '../format.js';
 
 export async function render(root, app) {
   const settings = app.state.settings;
   const rent = num(settings.rent_per_month, 4000);
-  const rate = num(settings.usd_rate, 92);
-  const rateDate = settings.usd_rate_date || '';
-  const rates = app.state.rates || [];
-  const shownRates = rates.slice(0, 30);
   const carryFlag = String(settings.carry_uncovered_purchase || '0') === '1';
   const carryValue = num(settings.purchase_carry, 0);
 
@@ -15,7 +11,7 @@ export async function render(root, app) {
     <div class="view-head">
       <div>
         <h2>Настройки</h2>
-        <p>Курс, аренда, перенос закупки и резервная копия</p>
+        <p>Аренда, перенос закупки и резервная копия</p>
       </div>
     </div>
 
@@ -56,44 +52,6 @@ export async function render(root, app) {
           Архивные заказы исчезают из списка заказов, но остаются в аналитике и зарплате прошлых периодов.
           Архивировать можно только месяц, который уже закрыт расчётом зарплаты.
         </div>
-      </section>
-
-      <section class="card">
-        <div class="card-title">Курс USD <span class="rate-badge">на дату</span></div>
-        <label class="field">
-          <span>Текущий курс, ₽ за 1 $</span>
-          <input id="set-rate" type="number" min="0.01" step="0.01" inputmode="decimal" value="${escHtml(String(rate))}">
-        </label>
-        <div class="rate-note">
-          ${
-            rateDate
-              ? `Установлен ${escHtml(dateTimeRu(rateDate))}`
-              : 'Курс по умолчанию — ещё не менялся'
-          }.
-          При сохранении запись появится в истории на сегодня; заказы задним числом берут курс из истории.
-        </div>
-        <div style="margin-top:10px"><button class="btn btn-primary btn-block" id="save-rate" type="button">Сохранить курс</button></div>
-
-        <div class="section-title" style="margin-top:16px">История курса</div>
-        <div class="history">
-          ${
-            shownRates.length
-              ? shownRates
-                  .map(
-                    (r) =>
-                      `<div class="history-row"><span>${escHtml(dateRu(r.date))}</span><b>${escHtml(
-                        formatRate(r.rate)
-                      )} ₽</b></div>`
-                  )
-                  .join('')
-              : '<div class="empty" style="padding:16px">История пуста — заполнится при сохранении курса.</div>'
-          }
-        </div>
-        ${
-          rates.length > shownRates.length
-            ? `<div class="rate-note">Показаны последние ${shownRates.length} из ${rates.length} записей (максимум 400).</div>`
-            : ''
-        }
       </section>
 
       <section class="card">
@@ -140,7 +98,7 @@ export async function render(root, app) {
         <div class="card-title">О приложении</div>
         <div class="data-note" style="margin-top:0">
           <b>Гаражный учёт · этап 4</b><br>
-          Заказы, склад, закупки, справочники, курс, зарплата, квитки, дашборд, ABC-анализ,
+          Заказы, склад, закупки, справочники, курс USD в закупках, зарплата, квитки, дашборд, ABC-анализ,
           архив месяцев и быстрый мобильный ввод заказа. Квиток можно распечатать, скачать HTML-файлом
           или отправить текстом.<br><br>
           Технологии: SQLite (wa-sqlite, asyncify) в Web Worker, файл базы в OPFS, vanilla JS без фреймворков.
@@ -155,7 +113,6 @@ export async function render(root, app) {
   `;
 
   const rentInput = root.querySelector('#set-rent');
-  const rateInput = root.querySelector('#set-rate');
   const carryInput = root.querySelector('#set-carry');
 
   carryInput.addEventListener('change', async () => {
@@ -414,26 +371,6 @@ export async function render(root, app) {
     }
   });
 
-  root.querySelector('#save-rate').addEventListener('click', async (event) => {
-    const btn = event.currentTarget;
-    const value = Number(rateInput.value);
-    if (!Number.isFinite(value) || value <= 0) {
-      app.toast('Курс должен быть числом больше 0', 'error');
-      return;
-    }
-    btn.disabled = true;
-    btn.textContent = 'Сохранение…';
-    try {
-      const result = await call('settings.setRate', { value });
-      await app.refresh();
-      app.toast(`Курс обновлён: 1 $ = ${formatRate(result.rate)} ₽`);
-    } catch (e) {
-      btn.disabled = false;
-      btn.textContent = 'Сохранить курс';
-      app.toast(errorText(e), 'error');
-    }
-  });
-
   root.querySelector('#export-db').addEventListener('click', async (event) => {
     const btn = event.currentTarget;
     btn.disabled = true;
@@ -503,7 +440,7 @@ export async function render(root, app) {
       const orders = await call('orders.export');
       downloadCsv(
         `zakazy-${todayISO()}.csv`,
-        ['Дата', 'Автомобиль', 'Работы, ₽', 'Патроны, ₽', 'Доноры, ₽', 'Итого, ₽', 'Курс', 'Архив'],
+        ['Дата', 'Автомобиль', 'Работы, ₽', 'Патроны, ₽', 'Доноры, ₽', 'Итого, ₽', 'Архив'],
         orders.map((o) => [
           o.date,
           o.auto,
@@ -511,7 +448,6 @@ export async function render(root, app) {
           csvNum(o.items_rub),
           csvNum(o.donor_sum),
           csvNum(o.total),
-          csvNum(o.rate),
           o.archived ? 'да' : 'нет'
         ])
       );
@@ -597,11 +533,6 @@ function downloadCsv(name, headers, rows) {
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 15000);
-}
-
-function formatRate(value) {
-  const n = Number(value);
-  return Number.isFinite(n) ? n.toLocaleString('ru-RU', { maximumFractionDigits: 4 }) : '—';
 }
 
 function formatBytes(value) {

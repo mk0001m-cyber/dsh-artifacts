@@ -168,7 +168,6 @@ function countText(count, mode) {
 
 function orderCard(order, archivedView) {
   const donor = order.donor_sum > 0 ? money(order.donor_sum) : '—';
-  const rate = Number(order.rate).toLocaleString('ru-RU', { maximumFractionDigits: 4 });
   const itemsNote = order.items_count
     ? `${usd(order.items_usd)} · ${order.items_count} поз.`
     : 'нет патронов';
@@ -179,7 +178,6 @@ function orderCard(order, archivedView) {
           <div class="order-date">${escHtml(dateRu(order.date))}${archivedView ? ' · архив' : ''}</div>
           <div class="order-auto">${escHtml(order.auto)}</div>
         </div>
-        <span class="order-rate" title="Курс USD на дату заказа">1 $ = ${escHtml(rate)} ₽</span>
       </div>
       <div class="order-sums">
         <div class="order-sum"><span>Работы</span><b>${money(order.works_sum)}</b></div>

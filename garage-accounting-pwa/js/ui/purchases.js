@@ -111,7 +111,7 @@ function openPurchaseEdit(app, purchase) {
     <div class="card form-section" style="margin-bottom:0">
       <div class="grid-2">
         <label class="field"><span>Дата</span><input id="pe-date" type="date" value="${escAttr(purchase.date)}"></label>
-        <label class="field"><span>Курс на дату</span><input id="pe-rate-input" value="${escAttr(formatRate(rate))}" disabled></label>
+        <label class="field"><span>Курс, ₽ за 1 $</span><input id="pe-rate-input" type="number" min="0.01" step="0.01" inputmode="decimal" value="${escAttr(formatRate(rate))}"></label>
       </div>
       <label class="field"><span>Название</span><input id="pe-name" type="text" autocomplete="off" value="${escAttr(purchase.name)}"></label>
       <div class="grid-2">
@@ -133,7 +133,6 @@ function openPurchaseEdit(app, purchase) {
     const price = num(priceInput.value);
     const total = qty * price;
     totalEl.textContent = money(total * rate);
-    rateInput.value = formatRate(rate);
     rateNote.textContent = `Курс на ${dateRu(dateInput.value)}: ${formatRate(rate)} ₽. Склад и зарплата будут пересчитаны.`;
   }
 
@@ -146,12 +145,18 @@ function openPurchaseEdit(app, purchase) {
     } catch (_) {
       /* воркер всё равно пересчитает */
     }
+    rateInput.value = formatRate(rate);
     updatePreview();
   }
 
   dateInput.addEventListener('change', refreshRate);
   qtyInput.addEventListener('input', updatePreview);
   priceInput.addEventListener('input', updatePreview);
+  rateInput.addEventListener('input', () => {
+    const value = Number(rateInput.value);
+    if (Number.isFinite(value) && value > 0) rate = value;
+    updatePreview();
+  });
 
   let modal = null;
   let saveBtn = null;
@@ -175,6 +180,11 @@ function openPurchaseEdit(app, purchase) {
       priceInput.focus();
       return;
     }
+    if (!(rate > 0)) {
+      app.toast('Укажите корректный курс', 'error');
+      rateInput.focus();
+      return;
+    }
     if (saveBtn) {
       saveBtn.disabled = true;
       saveBtn.textContent = 'Сохранение…';
@@ -185,7 +195,8 @@ function openPurchaseEdit(app, purchase) {
         date: dateInput.value || todayISO(),
         name,
         qty,
-        price_usd: price
+        price_usd: price,
+        rate
       });
       await app.refresh();
       if (modal) await modal.close();
@@ -224,7 +235,10 @@ async function openPurchaseForm(app) {
     draft = null;
   }
   const draftRestored = !!draft;
-  let rate = num(app.state.settings.usd_rate, 92);
+  let rate = num(
+    draft && draft.rate != null ? draft.rate : app.state.purchases && app.state.purchases[0] && app.state.purchases[0].rate,
+    92
+  );
   let rateSeq = 0;
 
   const wrapper = document.createElement('div');
@@ -250,9 +264,9 @@ async function openPurchaseForm(app) {
         <label class="field"><span>Дата</span><input id="pf-date" type="date" value="${escAttr(
           draft?.date || todayISO()
         )}"></label>
-        <label class="field"><span>Курс на дату</span><input id="pf-rate" value="${escAttr(
+        <label class="field"><span>Курс, ₽ за 1 $</span><input id="pf-rate" type="number" min="0.01" step="0.01" inputmode="decimal" value="${escAttr(
           formatRate(rate)
-        )}" disabled></label>
+        )}"></label>
       </div>
     </div>
 
@@ -339,9 +353,14 @@ async function openPurchaseForm(app) {
     wrapper.querySelector('#pf-rub').textContent = money(totalRub);
     wrapper.querySelector('#pf-share').textContent = money(totalRub / 2);
     badge.textContent = `1 $ = ${formatRate(rate)} ₽`;
-    rateInput.value = formatRate(rate);
     note.textContent = `Курс на ${dateRu(dateInput.value)}: ${formatRate(rate)} ₽. Моя доля = сумма × курс ÷ 2.`;
   }
+
+  rateInput.addEventListener('input', () => {
+    const value = Number(rateInput.value);
+    if (Number.isFinite(value) && value > 0) rate = value;
+    updatePreview();
+  });
 
   async function refreshRate() {
     const token = ++rateSeq;
@@ -352,6 +371,7 @@ async function openPurchaseForm(app) {
     } catch (_) {
       /* оставляем значение по умолчанию; воркер всё равно пересчитает */
     }
+    rateInput.value = formatRate(rate);
     updatePreview();
   }
 
@@ -372,6 +392,7 @@ async function openPurchaseForm(app) {
   function saveDraft() {
     const data = {
       date: dateInput.value,
+      rate,
       positions: [...positionsBox.querySelectorAll('.purchase-row')].map((row) => ({
         name: row.querySelector('.p-name').value,
         qty: row.querySelector('.p-qty').value,
@@ -416,6 +437,11 @@ async function openPurchaseForm(app) {
         return;
       }
     }
+    if (!(rate > 0)) {
+      app.toast('Укажите корректный курс', 'error');
+      rateInput.focus();
+      return;
+    }
     if (saveBtn) {
       saveBtn.disabled = true;
       saveBtn.textContent = 'Сохранение…';
@@ -423,7 +449,8 @@ async function openPurchaseForm(app) {
     try {
       const result = await call('purchases.create', {
         date: dateInput.value || todayISO(),
-        positions
+        positions,
+        rate
       });
       clearDraft();
       await app.refresh();

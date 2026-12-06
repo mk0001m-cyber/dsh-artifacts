@@ -30,7 +30,6 @@ const DB_DIR = 'garage-accounting';
 const DB_FILE = 'garage.db';
 const DB_PATH = DB_DIR + '/' + DB_FILE;
 const VFS_NAME = 'garage-opfs';
-const RATE_HISTORY_MAX = 400;
 
 /* ------------------------------------------------------------------ */
 /*  Открытие БД                                                       */
@@ -98,18 +97,7 @@ async function migrate() {
       for (const [key, value] of Object.entries(DEFAULT_SETTINGS)) {
         await run('INSERT OR IGNORE INTO settings(key, value) VALUES(?, ?)', [key, value]);
       }
-      // Начальный курс фиксируем на сегодня, чтобы заказы задним числом
-      // не прыгали на «самый ранний известный» курс из будущего.
-      const now = new Date().toISOString();
-      await run('UPDATE settings SET value = ? WHERE key = ? AND value = ?', [
-        now,
-        'usd_rate_date',
-        ''
-      ]);
-      await run('INSERT OR IGNORE INTO rate_history(date, rate) VALUES(?, ?)', [
-        todayISO(),
-        Number(DEFAULT_SETTINGS.usd_rate) || 92
-      ]);
+      // Начальный курс больше не записываем: единственный источник — закупки.
       await run('COMMIT');
     } catch (e) {
       try {
@@ -261,56 +249,25 @@ async function setSetting(key, value) {
   await run('INSERT OR REPLACE INTO settings(key, value) VALUES(?, ?)', [key, String(value)]);
 }
 
-/** Курс на дату: последняя запись ≤ даты, иначе самая ранняя, иначе текущий курс. */
+/**
+ * Курс берётся только из закупок: последняя закупка на дату или раньше,
+ * иначе первая известная закупка, иначе 92.
+ */
 async function getRateForDate(value) {
   const day = normalizeDay(value);
   const before = await one(
-    'SELECT rate FROM rate_history WHERE date <= ? ORDER BY date DESC LIMIT 1',
+    'SELECT rate FROM purchases WHERE date <= ? ORDER BY date DESC, id DESC LIMIT 1',
     [day]
   );
-  if (before) return Number(before.rate);
-  const first = await one('SELECT rate FROM rate_history ORDER BY date ASC LIMIT 1');
-  if (first) return Number(first.rate);
-  return Number(await getSetting('usd_rate', DEFAULT_SETTINGS.usd_rate)) || 92;
+  if (before) return Number(before.rate) || 92;
+  const first = await one('SELECT rate FROM purchases ORDER BY date ASC, id ASC LIMIT 1');
+  if (first) return Number(first.rate) || 92;
+  return Number(DEFAULT_SETTINGS.usd_rate) || 92;
 }
 
-async function pushRateHistory(rate, when) {
-  const day = normalizeDay(when);
-  const value = Number(rate);
-  const last = await one(
-    'SELECT id, date, rate FROM rate_history ORDER BY date DESC, id DESC LIMIT 1'
-  );
-  if (last && last.date === day) {
-    await run('UPDATE rate_history SET rate = ? WHERE id = ?', [value, last.id]);
-  } else if (last && Number(last.rate) === value) {
-    // Курс не менялся — не растим историю.
-  } else {
-    await run('INSERT INTO rate_history(date, rate) VALUES(?, ?)', [day, value]);
-  }
-  await run(
-    `DELETE FROM rate_history WHERE id NOT IN (
-       SELECT id FROM rate_history ORDER BY date DESC, id DESC LIMIT ${RATE_HISTORY_MAX}
-     )`
-  );
-}
-
-async function setUsdRate(value) {
-  const rate = Number(value);
-  if (!Number.isFinite(rate) || rate <= 0) {
-    throw new Error('Укажите корректный курс (число больше 0)');
-  }
-  const date = new Date().toISOString();
-  await tx(async () => {
-    await setSetting('usd_rate', String(rate));
-    await setSetting('usd_rate_date', date);
-    await pushRateHistory(rate, todayISO());
-  });
-  return { rate, date };
-}
-
-async function listRates() {
-  const rows = await all('SELECT date, rate FROM rate_history ORDER BY date DESC, id DESC');
-  return rows.map((r) => ({ date: r.date, rate: Number(r.rate) }));
+async function getCurrentRate() {
+  const last = await one('SELECT rate FROM purchases ORDER BY date DESC, id DESC LIMIT 1');
+  return last ? Number(last.rate) || 92 : 92;
 }
 
 /* ------------------------------------------------------------------ */
@@ -689,9 +646,13 @@ async function createPurchases(payload) {
     positions.push({ name, qty, price });
   }
   if (!positions.length) throw new Error('Добавьте хотя бы одну позицию');
+  const explicitRate = Number(p.rate);
+  if (p.rate != null && p.rate !== '' && (!Number.isFinite(explicitRate) || explicitRate <= 0)) {
+    throw new Error('Укажите корректный курс (число больше 0)');
+  }
 
   return tx(async () => {
-    const rate = await getRateForDate(date);
+    const rate = explicitRate > 0 ? explicitRate : await getRateForDate(date);
     for (const pos of positions) {
       const total = round2(pos.qty * pos.price);
       const myShare = round2((total * rate) / 2);
@@ -827,10 +788,14 @@ async function updatePurchase(id, payload) {
   if (!name) throw new Error('Укажите название патрона');
   if (!(qty > 0)) throw new Error('Количество должно быть больше 0');
   if (!Number.isFinite(price) || price < 0) throw new Error('Укажите корректную цену');
+  const explicitRate = Number(p.rate);
+  if (p.rate != null && p.rate !== '' && (!Number.isFinite(explicitRate) || explicitRate <= 0)) {
+    throw new Error('Укажите корректный курс (число больше 0)');
+  }
 
   const warnings = await salaryPeriodWarning([existing.date, date]);
   return tx(async () => {
-    const rate = await getRateForDate(date);
+    const rate = explicitRate > 0 ? explicitRate : await getRateForDate(date);
     const total = round2(qty * price);
     const myShare = round2((total * rate) / 2);
     await run(
@@ -1251,7 +1216,7 @@ async function getDashboardData(period) {
   const works = await all('SELECT order_id, name, cost FROM order_works');
   const items = await all('SELECT order_id, name, qty, total_rub FROM order_items');
   const stock = await listStock();
-  const rate = Number(await getSetting('usd_rate', DEFAULT_SETTINGS.usd_rate)) || 92;
+  const rate = await getCurrentRate();
   return buildDashboardData({
     orders,
     works,
@@ -1637,7 +1602,6 @@ async function restoreSnapshot(name) {
 async function bootstrap() {
   await ensureDb();
   const settings = await getSettings();
-  const rates = await listRates();
   const orders = await listOrders();
   const stock = await listStock();
   const purchases = await listPurchases();
@@ -1658,7 +1622,7 @@ async function bootstrap() {
       }
     : null;
   const version = Number(await scalar('PRAGMA user_version')) || 0;
-  return { settings, rates, orders, stock, purchases, patrons, works, salary, version, dbPath: DB_PATH };
+  return { settings, orders, stock, purchases, patrons, works, salary, version, dbPath: DB_PATH };
 }
 
 /* ------------------------------------------------------------------ */
@@ -1707,9 +1671,7 @@ const handlers = {
   'prices.works.upsert': (p) => upsertWork(p),
   'prices.works.remove': (p) => removeWork(Number(p && p.id)),
 
-  'settings.rates': () => listRates(),
   'settings.setRent': (p) => setRent(p && p.value),
-  'settings.setRate': (p) => setUsdRate(p && p.value),
   'settings.setCarryFlag': (p) => setCarryFlag(p && p.value),
 
   'backup.export': async () => {
