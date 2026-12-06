@@ -6,8 +6,8 @@
       "title": "Гаражный учёт — PWA (этапы 1–4)",
       "kind": "html",
       "createdAt": "2026-12-05T16:16:33.175Z",
-      "updatedAt": "2026-12-06T02:48:54.214Z",
-      "rev": 8,
+      "updatedAt": "2026-12-06T02:58:26.024Z",
+      "rev": 9,
       "files": [
         "README.md",
         "css/styles.css",
@@ -44,7 +44,7 @@
         "vendor/wa-sqlite/src/sqlite-api.js",
         "vendor/wa-sqlite/src/sqlite-constants.js"
       ],
-      "description": "Кнопка «Назад» на Android: корневой экран «Заказы» больше не уходит в чёрный экран, вкладки и формы используют историю."
+      "description": "Версия 1.3.5: навигация вкладок/форм, пояснение по известному багу Firefox Android с кнопкой «Назад» в PWA."
     }
   },
   "tombstones": [
