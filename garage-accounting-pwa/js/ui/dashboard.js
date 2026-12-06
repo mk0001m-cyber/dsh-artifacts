@@ -23,6 +23,10 @@ export async function renderDashboard(body, app) {
         <button class="p-chip refresh" type="button" id="dash-refresh" title="Обновить">⟳</button>
       </div>
     </div>
+    <div class="rate-note" style="margin:-4px 2px 10px">
+      Моя доля = ремни 50% + остальные работы 100% + доноры. Это до вычета закупок, аренды и аванса;
+      точная сумма к выплате — в «Отчёте».
+    </div>
     <div id="dash-compare"></div>
     <div id="dash-body"><div class="empty"><div class="spinner"></div>Загрузка аналитики…</div></div>
   `;

@@ -6,8 +6,8 @@
       "title": "Гаражный учёт — PWA (этапы 1–4)",
       "kind": "html",
       "createdAt": "2026-12-05T16:16:33.175Z",
-      "updatedAt": "2026-12-06T19:33:11.389Z",
-      "rev": 26,
+      "updatedAt": "2026-12-06T19:34:36.069Z",
+      "rev": 27,
       "files": [
         "README.md",
         "css/styles.css",
@@ -45,7 +45,7 @@
         "vendor/wa-sqlite/src/sqlite-api.js",
         "vendor/wa-sqlite/src/sqlite-constants.js"
       ],
-      "description": "1.11.0 — аналитика считается по моей доле: ремни 50%, остальные работы 100%, доноры 100%."
+      "description": "1.11.1 — пояснение в аналитике: моя доля до вычета закупок, аренды и аванса."
     }
   },
   "tombstones": [
