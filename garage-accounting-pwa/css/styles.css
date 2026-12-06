@@ -664,6 +664,20 @@ label.field > span { font-size: 11px; font-weight: 700; color: var(--muted); tex
 .report-total b { font-size: 24px; letter-spacing: -0.5px; }
 .report-breakdown { color: var(--muted); font-size: 12px; }
 .boss-table small { color: var(--muted); font-weight: 400; }
+.report-summary {
+  margin-top: 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+}
+.report-line { display: flex; justify-content: space-between; gap: 12px; padding: 4px 0; border-bottom: 1px solid var(--border); font-size: 12.5px; }
+.report-line:last-child { border-bottom: 0; }
+.report-line span { color: var(--muted); }
+.report-line b { font-variant-numeric: tabular-nums; }
+.report-line-total { padding-top: 9px; margin-top: 3px; border-top: 1px solid var(--border-strong); font-size: 15px; }
+.report-line-total span { color: var(--text); font-weight: 800; text-transform: uppercase; letter-spacing: 0.4px; font-size: 11px; }
+.report-line-total b { font-size: 20px; }
 
 .kpi-row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 10px 0; }
 .kpi {

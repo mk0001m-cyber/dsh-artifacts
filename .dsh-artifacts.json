@@ -6,8 +6,8 @@
       "title": "Гаражный учёт — PWA (этапы 1–4)",
       "kind": "html",
       "createdAt": "2026-12-05T16:16:33.175Z",
-      "updatedAt": "2026-12-06T18:56:23.794Z",
-      "rev": 24,
+      "updatedAt": "2026-12-06T19:15:58.635Z",
+      "rev": 25,
       "files": [
         "README.md",
         "css/styles.css",
@@ -45,7 +45,7 @@
         "vendor/wa-sqlite/src/sqlite-api.js",
         "vendor/wa-sqlite/src/sqlite-constants.js"
       ],
-      "description": "1.9.2 — в отчёте заголовок «За период» и итоговая строка «Итого:»."
+      "description": "1.10.0 — отчёт начальству приведён к «К выплате»: тот же период и формула зарплаты."
     }
   },
   "tombstones": [

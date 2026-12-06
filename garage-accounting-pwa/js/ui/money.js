@@ -127,60 +127,121 @@ async function showSegment(seg, body, app) {
 /*  Отчёт для начальства: только моя доля                             */
 /* ------------------------------------------------------------------ */
 
+function round2(value) {
+  return Math.round((Number(value) || 0) * 100) / 100;
+}
+
+function isRemniName(name) {
+  return String(name || '').trim().toLowerCase() === 'ремни';
+}
+
+function signedMoney(value) {
+  const amount = round2(value);
+  return `${amount < 0 ? '−' : '+'}${money(Math.abs(amount))}`;
+}
+
+function buildBossData(slip, source) {
+  const orders = (slip.orders || []).map((order) => {
+    let works = (order.works || []).map((work) => ({
+      name: work.name,
+      remni: isRemniName(work.name),
+      myShare: isRemniName(work.name) ? round2(Number(work.cost) / 2) : round2(work.cost)
+    }));
+    if (!works.length && (order.workSum || order.remniSum)) {
+      works = [
+        {
+          name: 'Работы',
+          remni: false,
+          myShare: round2(Number(order.workSum) + Number(order.remniSum) / 2)
+        }
+      ];
+    }
+    const worksShare = round2(works.reduce((sum, work) => sum + work.myShare, 0));
+    const donor = round2(order.donorSum);
+    return {
+      date: order.date,
+      auto: order.auto,
+      works,
+      worksShare,
+      donor,
+      accrued: round2(worksShare + donor)
+    };
+  });
+  return { slip, source, orders };
+}
+
 function bossReportText(report) {
-  const lines = [`За период: ${dateRu(report.from)} — ${dateRu(report.to)}`, ''];
+  const slip = report.slip;
+  const lines = [`За период: ${slip.period}`, ''];
   for (const order of report.orders) {
-    lines.push(`${dateRu(order.date)} · ${order.auto}${order.car_year ? `, ${order.car_year}` : ''}`);
+    lines.push(`${order.date} · ${order.auto}`);
     if (order.works.length) {
-      for (const work of order.works) lines.push(`• ${work.name} — ${money(work.myShare)}`);
+      for (const work of order.works) {
+        lines.push(`• ${work.name} — ${money(work.myShare)}${work.remni ? ' (50%)' : ''}`);
+      }
     } else {
       lines.push('• работ нет');
     }
     if (order.donor) lines.push(`• Доноры — ${money(order.donor)}`);
-    lines.push(`Итого: ${money(order.total)}`, '');
+    lines.push(`Итого по заказу: ${money(order.accrued)}`, '');
   }
-  lines.push(`Итого: ${money(report.total)}`);
+  lines.push(`Работы (кроме ремней): ${signedMoney(slip.worksTotal)}`);
+  lines.push(`Доля с ремней: ${signedMoney(slip.shareJ)}`);
+  lines.push(`Доноры: ${signedMoney(slip.donorTotal)}`);
+  lines.push(`Начислено: ${money(slip.accrued)}`);
+  if (slip.rentAmount) lines.push(`Аренда: −${money(slip.rentAmount)}`);
+  if (slip.paidAmount) lines.push(`Аванс: −${money(slip.paidAmount)}`);
+  lines.push(`Итого к выплате: ${money(slip.totalFinal)}`);
   return lines.join('\n');
 }
 
-async function markWeeklyReportSent(app, report) {
-  const week = mondayOf(report.to);
+async function markWeeklyReportSent(app) {
+  const week = mondayOf(todayISO());
   await call('weekly.markSent', { week });
   app.state.settings.last_weekly_report = week;
   const box = document.querySelector('#weekly-reminder');
   if (box) box.innerHTML = '';
 }
 
+async function loadBossSlip(app) {
+  const inputs = app.salaryInputs || { extraMonths: '', paid: '' };
+  const preview = await call('salary.preview', {
+    extraMonths: inputs.extraMonths || '',
+    paid: inputs.paid || ''
+  });
+  if (!preview.empty) return { slip: preview.slip, source: 'current' };
+  const receipts = await call('salary.receipts');
+  if (receipts.length) {
+    return { slip: await call('salary.receipt', { id: receipts[0].id }), source: 'last' };
+  }
+  return null;
+}
+
 async function renderBossReport(body, app) {
-  const today = todayISO();
   body.innerHTML = `
     <div class="card">
       <div class="card-title">Моя доля для начальства</div>
-      <div class="grid-2">
-        <label class="field"><span>С</span><input id="boss-from" type="date" value="${mondayOf(today)}"></label>
-        <label class="field"><span>По</span><input id="boss-to" type="date" value="${today}"></label>
+      <div class="rate-note">
+        Период и сумма «К выплате» — как в расчёте зарплаты, с последнего расчёта.
+        Ремни в строках показаны как 50%, работы кроме ремней — полностью, доноры — полностью.
       </div>
-      <button class="btn btn-ghost btn-block" id="boss-load" type="button" style="margin-top:10px">Показать</button>
-      <div class="rate-note">Упрощённый отчёт: работы — 50% от стоимости, доноры — полностью. Исходные суммы работ не показываются.</div>
     </div>
-    <div id="boss-report"></div>`;
+    <div id="boss-report"><div class="empty">Загрузка…</div></div>`;
 
-  const fromInput = body.querySelector('#boss-from');
-  const toInput = body.querySelector('#boss-to');
   const reportBox = body.querySelector('#boss-report');
 
   async function load() {
-    const from = fromInput.value || mondayOf(today);
-    const to = toInput.value || today;
-    if (from > to) {
-      app.toast('Дата начала больше даты окончания', 'error');
-      return;
-    }
     reportBox.innerHTML = '<div class="empty">Загрузка…</div>';
     try {
-      const report = await call('weekly.report', { from, to });
+      const loaded = await loadBossSlip(app);
+      if (!loaded || !loaded.slip) {
+        reportBox.innerHTML = '<div class="empty">Нет данных для отчёта.</div>';
+        return;
+      }
+      const report = buildBossData(loaded.slip, loaded.source);
+      const slip = report.slip;
       if (!report.orders.length) {
-        reportBox.innerHTML = '<div class="empty">За этот период заказов нет.</div>';
+        reportBox.innerHTML = '<div class="empty">В текущем периоде нет заказов.</div>';
         return;
       }
 
@@ -190,32 +251,52 @@ async function renderBossReport(body, app) {
             ? `<div class="works-detail">${order.works
                 .map(
                   (work) =>
-                    `<div class="works-detail-row"><span>${escHtml(work.name)}</span><b>${money(
-                      work.myShare
-                    )}</b></div>`
+                    `<div class="works-detail-row"><span>${escHtml(work.name)}${
+                      work.remni ? ' <small>(50%)</small>' : ''
+                    }</span><b>${money(work.myShare)}</b></div>`
                 )
                 .join('')}</div>`
             : '<span class="works-empty">—</span>';
           return `<tr>
-            <td class="nowrap">${escHtml(dateRu(order.date))}</td>
-            <td>${escHtml(order.auto)}${order.car_year ? `<small> · ${order.car_year}</small>` : ''}</td>
+            <td class="nowrap">${escHtml(order.date)}</td>
+            <td>${escHtml(order.auto)}</td>
             <td class="num works-td">${works}</td>
             <td class="num">${order.donor ? money(order.donor) : '—'}</td>
-            <td class="num"><b>${money(order.total)}</b></td>
+            <td class="num"><b>${money(order.accrued)}</b></td>
           </tr>`;
         })
         .join('');
 
       reportBox.innerHTML = `
         <div class="report-total">
-          <div><span>За период</span><b>${money(report.total)}</b></div>
-          <div class="report-breakdown">Работы 50% — ${money(report.worksShare)} · Доноры — ${money(report.donorTotal)}</div>
+          <div><span>К выплате</span><b>${money(slip.totalFinal)}</b></div>
+          <div class="report-breakdown">За период: ${escHtml(slip.period)} · ${
+            report.source === 'current' ? 'текущий расчёт' : 'последний зафиксированный расчёт'
+          }</div>
         </div>
         <div class="table-wrap"><table class="calc-table boss-table">
-          <thead><tr><th>Дата</th><th>Авто</th><th class="num">Работы, 50%</th><th class="num">Доноры</th><th class="num">Итого</th></tr></thead>
+          <thead><tr><th>Дата</th><th>Авто</th><th class="num">Моя доля по работам</th><th class="num">Доноры</th><th class="num">Начислено</th></tr></thead>
           <tbody>${orderRows}</tbody>
-          <tfoot><tr><td colspan="4">Итого:</td><td class="num">${money(report.total)}</td></tr></tfoot>
+          <tfoot><tr><td colspan="4">Итого к выплате</td><td class="num">${money(slip.totalFinal)}</td></tr></tfoot>
         </table></div>
+        <div class="report-summary">
+          <div class="report-line"><span>Работы (кроме ремней)</span><b>${signedMoney(slip.worksTotal)}</b></div>
+          <div class="report-line"><span>Доля с ремней</span><b>${signedMoney(slip.shareJ)}</b></div>
+          <div class="report-line"><span>Доноры</span><b>${signedMoney(slip.donorTotal)}</b></div>
+          <div class="report-line"><span>Начислено</span><b>${money(slip.accrued)}</b></div>
+          ${
+            slip.rentAmount
+              ? `<div class="report-line"><span>Аренда</span><b>−${money(slip.rentAmount)}</b></div>`
+              : ''
+          }
+          ${
+            slip.paidAmount
+              ? `<div class="report-line"><span>Аванс</span><b>−${money(slip.paidAmount)}</b></div>`
+              : ''
+          }
+          <div class="report-line report-line-total"><span>Итого к выплате</span><b>${money(slip.totalFinal)}</b></div>
+        </div>
+        <div class="rate-note">«Доля с ремней» уже учитывает закупку. Поэтому сумма по строкам и «К выплате» могут отличаться на закупку, аренду и аванс.</div>
         <div class="row" style="margin-top:10px;flex-wrap:wrap">
           <button class="btn btn-primary" id="boss-copy" type="button">Скопировать для мессенджера</button>
           <button class="btn btn-ghost" id="boss-download" type="button">Скачать TXT</button>
@@ -230,7 +311,7 @@ async function renderBossReport(body, app) {
       reportBox.querySelector('#boss-copy').addEventListener('click', async () => {
         try {
           await navigator.clipboard.writeText(bossReportText(report));
-          await markWeeklyReportSent(app, report);
+          await markWeeklyReportSent(app);
           app.toast('Отчёт скопирован — вставьте в мессенджер');
         } catch (e) {
           app.toast('Не удалось скопировать текст', 'error');
@@ -242,12 +323,12 @@ async function renderBossReport(body, app) {
         const url = URL.createObjectURL(blob);
         const a = document.createElement('a');
         a.href = url;
-        a.download = `moya-dolya-${report.to}.txt`;
+        a.download = `moya-dolya-${todayISO()}.txt`;
         document.body.appendChild(a);
         a.click();
         a.remove();
         setTimeout(() => URL.revokeObjectURL(url), 10000);
-        await markWeeklyReportSent(app, report);
+        await markWeeklyReportSent(app);
         app.toast('Файл отчёта скачан');
       });
 
@@ -256,7 +337,7 @@ async function renderBossReport(body, app) {
         shareBtn.addEventListener('click', async () => {
           try {
             await navigator.share({ title: 'Моя доля', text: bossReportText(report) });
-            await markWeeklyReportSent(app, report);
+            await markWeeklyReportSent(app);
           } catch (e) {
             if (e && e.name === 'AbortError') return;
             app.toast(errorText(e), 'error');
@@ -269,7 +350,6 @@ async function renderBossReport(body, app) {
     }
   }
 
-  body.querySelector('#boss-load').addEventListener('click', load);
   await load();
 }
 
@@ -489,6 +569,7 @@ async function renderSalary(body, app) {
     hint.textContent = 'Считаем…';
     previewEl.innerHTML = `<div class="empty"><div class="spinner"></div>Расчёт…</div>`;
     try {
+      app.salaryInputs = { extraMonths: extra.value, paid: paid.value };
       const res = await call('salary.preview', {
         extraMonths: extra.value,
         paid: paid.value
