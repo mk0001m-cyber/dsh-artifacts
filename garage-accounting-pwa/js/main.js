@@ -1,5 +1,5 @@
 import { call } from './db.js';
-import { escHtml, errorText } from './format.js';
+import { escHtml, errorText, todayISO } from './format.js';
 import { openOrderForm } from './ui/order-form.js';
 import * as ordersView from './ui/orders.js';
 import * as stockView from './ui/stock.js';
@@ -8,7 +8,7 @@ import * as moneyView from './ui/money.js';
 import * as pricesView from './ui/prices.js';
 import * as settingsView from './ui/settings.js';
 
-const APP_VERSION = '1.3.7 · этап 4';
+const APP_VERSION = '1.4.0 · этап 4';
 
 const views = {
   orders: ordersView,
@@ -317,9 +317,75 @@ async function boot() {
   document.getElementById('boot').classList.add('hidden');
   document.getElementById('app').classList.remove('hidden');
   await renderActive();
+  requestPersist();
+  maybeBackup();
   if (wantQuick) {
     history.replaceState(null, '', '#orders');
     openOrderForm(app, null, { quick: true }).catch((e) => toast(errorText(e), 'error'));
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/*  Обновление PWA и постоянное хранилище                             */
+/* ------------------------------------------------------------------ */
+
+let swRegistration = null;
+let updateShown = false;
+let refreshing = false;
+const hadController = 'serviceWorker' in navigator && !!navigator.serviceWorker.controller;
+
+function showUpdateBanner() {
+  if (updateShown) return;
+  updateShown = true;
+  const el = document.getElementById('update-banner');
+  if (el) el.classList.remove('hidden');
+}
+
+function requestPersist() {
+  if (navigator.storage && typeof navigator.storage.persist === 'function') {
+    navigator.storage.persist().catch(() => {});
+  }
+}
+
+function daysSince(iso) {
+  if (!iso) return Infinity;
+  const d = new Date(iso + 'T00:00:00');
+  if (Number.isNaN(d.getTime())) return Infinity;
+  return Math.floor((Date.now() - d.getTime()) / 86400000);
+}
+
+function maybeBackup() {
+  call('backup.auto')
+    .then((status) => {
+      const hasData = (app.state.orders || []).length + (app.state.purchases || []).length > 0;
+      if (!hasData) return;
+      if (daysSince(status.lastExport) < 7) return;
+      const today = todayISO();
+      if (localStorage.getItem('garage.backupReminder') === today) return;
+      localStorage.setItem('garage.backupReminder', today);
+      toast('Резервная копия давно не скачивалась. Настройки → Скачать базу.', 'warn');
+    })
+    .catch(() => {});
+}
+
+async function setupUpdates() {
+  if (!('serviceWorker' in navigator) || location.protocol === 'file:') return;
+  try {
+    const reg = await navigator.serviceWorker.register('./sw.js');
+    swRegistration = reg;
+    if (reg.waiting && hadController) showUpdateBanner();
+    reg.addEventListener('updatefound', () => {
+      const worker = reg.installing;
+      if (!worker) return;
+      worker.addEventListener('statechange', () => {
+        if (worker.state === 'installed' && navigator.serviceWorker.controller) {
+          showUpdateBanner();
+        }
+      });
+    });
+    reg.update().catch(() => {});
+  } catch (e) {
+    console.warn('Service worker не зарегистрирован:', e);
   }
 }
 
@@ -356,11 +422,20 @@ document.addEventListener('DOMContentLoaded', () => {
     showFatal(e);
   });
 
-  if ('serviceWorker' in navigator && location.protocol !== 'file:') {
-    window.addEventListener('load', () => {
-      navigator.serviceWorker.register('./sw.js').catch((e) => {
-        console.warn('Service worker не зарегистрирован:', e);
-      });
+  if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (!refreshing && hadController) showUpdateBanner();
     });
+    const applyBtn = document.getElementById('update-apply');
+    if (applyBtn) {
+      applyBtn.addEventListener('click', () => {
+        refreshing = true;
+        if (swRegistration && swRegistration.waiting) {
+          swRegistration.waiting.postMessage({ type: 'SKIP_WAITING' });
+        }
+        setTimeout(() => location.reload(), 200);
+      });
+    }
   }
+  window.addEventListener('load', setupUpdates);
 });

@@ -1314,6 +1314,117 @@ async function importDb(buffer) {
 }
 
 /* ------------------------------------------------------------------ */
+/*  Авто-копии в OPFS                                                 */
+/* ------------------------------------------------------------------ */
+
+const BACKUP_DIR = 'backups';
+const SNAPSHOT_LIMIT = 7;
+
+function localDateISO(d = new Date()) {
+  return (
+    d.getFullYear() +
+    '-' +
+    String(d.getMonth() + 1).padStart(2, '0') +
+    '-' +
+    String(d.getDate()).padStart(2, '0')
+  );
+}
+
+async function backupDir(create) {
+  const root = await navigator.storage.getDirectory();
+  const dir = await root.getDirectoryHandle(DB_DIR, { create });
+  return dir.getDirectoryHandle(BACKUP_DIR, { create });
+}
+
+async function listSnapshots() {
+  let dir;
+  try {
+    dir = await backupDir(false);
+  } catch (_) {
+    return [];
+  }
+  const out = [];
+  for await (const [name, handle] of dir.entries()) {
+    if (!/^garage-\d{4}-\d{2}-\d{2}\.db$/.test(name)) continue;
+    try {
+      const file = await handle.getFile();
+      out.push({ name, date: name.slice(7, 17), bytes: file.size });
+    } catch (_) {
+      /* пропускаем нечитаемый файл */
+    }
+  }
+  return out.sort((a, b) => b.name.localeCompare(a.name));
+}
+
+async function writeSnapshot(name) {
+  const bytes = await exportDb();
+  const dir = await backupDir(true);
+  const handle = await dir.getFileHandle(name, { create: true });
+  const writable = await handle.createWritable();
+  await writable.write(bytes);
+  await writable.close();
+  await setSetting('last_auto_backup', localDateISO());
+}
+
+async function autoBackup() {
+  await ensureDb();
+  const today = localDateISO();
+  const name = `garage-${today}.db`;
+  let snapshots = await listSnapshots();
+  let created = false;
+  if (!snapshots.some((s) => s.name === name)) {
+    await writeSnapshot(name);
+    created = true;
+  } else {
+    await setSetting('last_auto_backup', today);
+  }
+  const all = await listSnapshots();
+  for (const old of all.slice(SNAPSHOT_LIMIT)) {
+    try {
+      const dir = await backupDir(false);
+      await dir.removeEntry(old.name);
+    } catch (_) {
+      /* не мешаем основной работе */
+    }
+  }
+  snapshots = await listSnapshots();
+  return { created, lastAuto: today, snapshots };
+}
+
+async function backupStatus() {
+  await ensureDb();
+  let persisted = false;
+  try {
+    persisted = await navigator.storage.persisted();
+  } catch (_) {
+    persisted = false;
+  }
+  return {
+    lastAuto: await getSetting('last_auto_backup', ''),
+    lastExport: await getSetting('last_export', ''),
+    snapshots: await listSnapshots(),
+    persisted
+  };
+}
+
+async function readSnapshot(name) {
+  if (!/^garage-\d{4}-\d{2}-\d{2}\.db$/.test(String(name || ''))) {
+    throw new Error('Некорректное имя авто-копии');
+  }
+  const dir = await backupDir(false);
+  const handle = await dir.getFileHandle(name);
+  return (await handle.getFile()).arrayBuffer();
+}
+
+async function restoreSnapshot(name) {
+  const bytes = await readSnapshot(name);
+  // Перед заменой обязательно сохраняем текущее состояние, даже если
+  // сегодняшняя авто-копия уже существует.
+  await writeSnapshot(`garage-${localDateISO()}.db`);
+  return importDb(bytes);
+}
+
+/* ------------------------------------------------------------------ */
 /*  Сборка состояния для UI                                           */
 /* ------------------------------------------------------------------ */
 
@@ -1389,8 +1500,16 @@ const handlers = {
   'settings.setRate': (p) => setUsdRate(p && p.value),
   'settings.setCarryFlag': (p) => setCarryFlag(p && p.value),
 
-  'backup.export': () => exportDb(),
-  'backup.import': (p) => importDb(p && p.buffer)
+  'backup.export': async () => {
+    const buffer = await exportDb();
+    await setSetting('last_export', localDateISO());
+    return buffer;
+  },
+  'backup.import': (p) => importDb(p && p.buffer),
+  'backup.auto': () => autoBackup(),
+  'backup.status': () => backupStatus(),
+  'backup.snapshot': (p) => readSnapshot(p && p.name),
+  'backup.restore': (p) => restoreSnapshot(p && p.name)
 };
 
 /**

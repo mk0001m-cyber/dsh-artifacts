@@ -14,7 +14,10 @@ export const DEFAULT_SETTINGS = {
   // Флаг переноса непокрытой закупки (этап 2).
   carry_uncovered_purchase: '0',
   // Непокрытый остаток закупки, перенесённый на следующий расчёт.
-  purchase_carry: '0'
+  purchase_carry: '0',
+  // Даты резервного копирования (локальная дата YYYY-MM-DD).
+  last_auto_backup: '',
+  last_export: ''
 };
 
 export const DDL = `

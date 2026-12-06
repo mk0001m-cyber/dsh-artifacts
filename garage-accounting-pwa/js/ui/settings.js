@@ -113,6 +113,20 @@ export async function render(root, app) {
       </section>
 
       <section class="card">
+        <div class="card-title">Резервные копии</div>
+        <div id="backup-status" class="backup-status">Загрузка…</div>
+        <div id="snapshot-list" class="snapshot-list"></div>
+        <div class="data-actions" style="margin-top:10px">
+          <button class="btn btn-ghost btn-block" id="check-update" type="button">🔄 Проверить обновление</button>
+          <button class="btn btn-ghost btn-block" id="persist-storage" type="button">🔒 Постоянное хранилище</button>
+        </div>
+        <div class="rate-note">
+          Авто-копия создаётся раз в день в хранилище браузера, хранятся последние 7 дней.
+          «Скачать базу» — внешняя копия на телефон/компьютер.
+        </div>
+      </section>
+
+      <section class="card">
         <div class="card-title">О приложении</div>
         <div class="data-note" style="margin-top:0">
           <b>Гаражный учёт · этап 4</b><br>
@@ -240,6 +254,136 @@ export async function render(root, app) {
 
   loadArchive();
 
+  const backupStatusEl = root.querySelector('#backup-status');
+  const snapshotListEl = root.querySelector('#snapshot-list');
+  const persistBtn = root.querySelector('#persist-storage');
+
+  function daysSince(iso) {
+    if (!iso) return Infinity;
+    const d = new Date(iso + 'T00:00:00');
+    return Number.isNaN(d.getTime()) ? Infinity : Math.floor((Date.now() - d.getTime()) / 86400000);
+  }
+
+  function renderBackupStatus(status) {
+    const exportDays = daysSince(status.lastExport);
+    const exportWarn = !status.lastExport || exportDays > 7;
+    backupStatusEl.innerHTML = `
+      <div>Внешняя копия: <b class="${exportWarn ? 'backup-warn' : ''}">${
+        status.lastExport ? dateRu(status.lastExport) : 'не скачивалась'
+      }</b>${exportWarn ? ' — давно не делали копию' : ''}</div>
+      <div>Авто-копия: <b>${status.lastAuto ? dateRu(status.lastAuto) : 'ещё не создана'}</b> · ${status.snapshots.length} шт.</div>
+      <div>Постоянное хранилище: <b>${status.persisted ? 'включено' : 'не включено'}</b></div>`;
+    if (status.persisted) {
+      persistBtn.textContent = '🔒 Хранилище постоянное';
+      persistBtn.disabled = true;
+    } else {
+      persistBtn.textContent = '🔒 Включить постоянное хранилище';
+      persistBtn.disabled = false;
+    }
+    snapshotListEl.innerHTML = status.snapshots.length
+      ? status.snapshots
+          .map(
+            (s) => `<div class="snapshot-row">
+              <div class="snapshot-info">
+                <b>${escHtml(dateRu(s.date))}</b>
+                <span>${escHtml(formatBytes(s.bytes))}</span>
+              </div>
+              <div class="snapshot-actions">
+                <button class="btn btn-sm btn-ghost" type="button" data-snap="download" data-name="${escHtml(s.name)}">Скачать</button>
+                <button class="btn btn-sm btn-ghost" type="button" data-snap="restore" data-name="${escHtml(s.name)}">Восстановить</button>
+              </div>
+            </div>`
+          )
+          .join('')
+      : '<div class="empty" style="padding:10px 0">Авто-копий пока нет</div>';
+  }
+
+  async function loadBackupStatus() {
+    try {
+      renderBackupStatus(await call('backup.status'));
+    } catch (e) {
+      backupStatusEl.innerHTML = `<div class="note err">${escHtml(errorText(e))}</div>`;
+    }
+  }
+
+  snapshotListEl.addEventListener('click', async (event) => {
+    const btn = event.target.closest('[data-snap]');
+    if (!btn || btn.disabled) return;
+    const name = btn.dataset.name;
+    if (btn.dataset.snap === 'download') {
+      btn.disabled = true;
+      try {
+        const buffer = await call('backup.snapshot', { name });
+        const blob = new Blob([buffer], { type: 'application/x-sqlite3' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = name;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 15000);
+        app.toast('Авто-копия скачана');
+      } catch (e) {
+        app.toast(errorText(e), 'error');
+      } finally {
+        btn.disabled = false;
+      }
+      return;
+    }
+    if (btn.dataset.snap === 'restore') {
+      const ok = await app.confirm(
+        'Восстановить авто-копию?',
+        `База будет заменена копией от ${dateRu(name.slice(7, 17))}.\nТекущие данные сначала сохранятся в новую авто-копию.`,
+        { confirmLabel: 'Восстановить', danger: true }
+      );
+      if (!ok) return;
+      btn.disabled = true;
+      try {
+        await call('backup.restore', { name });
+        app.toast('Авто-копия восстановлена. Перезагрузка…');
+        setTimeout(() => location.reload(), 700);
+      } catch (e) {
+        btn.disabled = false;
+        app.toast(errorText(e), 'error');
+      }
+    }
+  });
+
+  persistBtn.addEventListener('click', async () => {
+    if (!navigator.storage || typeof navigator.storage.persist !== 'function') {
+      app.toast('Браузер не поддерживает постоянное хранилище', 'error');
+      return;
+    }
+    try {
+      const ok = await navigator.storage.persist();
+      app.toast(ok ? 'Постоянное хранилище включено' : 'Браузер не разрешил постоянное хранилище');
+      await loadBackupStatus();
+    } catch (e) {
+      app.toast(errorText(e), 'error');
+    }
+  });
+
+  root.querySelector('#check-update').addEventListener('click', async () => {
+    if (!('serviceWorker' in navigator)) {
+      app.toast('Service worker недоступен', 'error');
+      return;
+    }
+    try {
+      const reg = await navigator.serviceWorker.getRegistration();
+      if (!reg) {
+        app.toast('Service worker не зарегистрирован', 'error');
+        return;
+      }
+      await reg.update();
+      app.toast('Проверка обновления запущена');
+    } catch (e) {
+      app.toast(errorText(e), 'error');
+    }
+  });
+
+  loadBackupStatus();
+
   root.querySelector('#save-rent').addEventListener('click', async (event) => {
     const btn = event.currentTarget;
     const value = Number(rentInput.value);
@@ -296,6 +440,7 @@ export async function render(root, app) {
       a.remove();
       setTimeout(() => URL.revokeObjectURL(url), 15000);
       app.toast('Файл garage.db скачан');
+      await loadBackupStatus();
     } catch (e) {
       app.toast(errorText(e), 'error');
     } finally {

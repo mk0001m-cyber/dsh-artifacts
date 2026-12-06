@@ -20,6 +20,16 @@ export async function openOrderForm(app, orderId = null, options = {}) {
   const editing = orderId != null;
   const quick = !!options.quick;
   const order = editing ? await call('orders.get', { id: orderId }) : null;
+  const DRAFT_KEY = 'garage.orderDraft.v1';
+  let draft = null;
+  if (!editing) {
+    try {
+      draft = JSON.parse(localStorage.getItem(DRAFT_KEY) || 'null');
+    } catch (_) {
+      draft = null;
+    }
+  }
+  const draftRestored = !!draft;
 
   const orders = app.state.orders;
   const brands = carBrands(orders);
@@ -39,7 +49,7 @@ export async function openOrderForm(app, orderId = null, options = {}) {
   let rate = num(order && order.rate, num(app.state.settings.usd_rate, 92));
   let rateSeq = 0;
 
-  const initialAuto = order ? splitAuto(order.auto, brands) : { brand: '', model: '' };
+  const initialAuto = order ? splitAuto(order.auto, brands) : { brand: draft?.brand || '', model: draft?.model || '' };
 
   const wrapper = document.createElement('div');
   wrapper.className = 'order-form';
@@ -63,7 +73,7 @@ export async function openOrderForm(app, orderId = null, options = {}) {
       )} ₽</span></div>
       <div class="grid-2">
         <label class="field"><span>Дата</span><input id="of-date" type="date" value="${escAttr(
-          order ? order.date : todayISO()
+          order ? order.date : draft?.date || todayISO()
         )}"></label>
         <label class="field"><span>Курс на дату</span><input id="of-rate" value="${escAttr(
           formatRate(rate)
@@ -94,10 +104,12 @@ export async function openOrderForm(app, orderId = null, options = {}) {
       <div id="of-items"></div>
       <button class="btn-add" id="of-add-item" type="button">+ Патрон</button>
       <datalist id="of-patron-list"></datalist>
-      <label class="check-row"><input type="checkbox" id="of-donor-on"> Доноры</label>
+      <label class="check-row"><input type="checkbox" id="of-donor-on" ${
+        order ? (num(order.donor_sum) > 0 ? 'checked' : '') : draft?.donorOn ? 'checked' : ''
+      }> Доноры</label>
       <div class="donor-input">
         <label class="field"><span>Сумма доноров, ₽</span><input id="of-donor-sum" type="number" min="0" step="0.01" inputmode="decimal" value="${escAttr(
-          String(order ? num(order.donor_sum) : 0)
+          String(order ? num(order.donor_sum) : draft?.donorSum != null ? num(draft.donorSum) : 0)
         )}"></label>
       </div>
     </div>`;
@@ -316,7 +328,7 @@ export async function openOrderForm(app, orderId = null, options = {}) {
     if (donorOn.checked && donorSum.value === '') donorSum.value = '0';
     updatePreview();
   }
-  donorOn.checked = order ? num(order.donor_sum) > 0 : false;
+  donorOn.checked = order ? num(order.donor_sum) > 0 : !!draft?.donorOn;
   donorSum.disabled = !donorOn.checked;
   donorOn.addEventListener('change', syncDonor);
   donorSum.addEventListener('input', updatePreview);
@@ -409,13 +421,20 @@ export async function openOrderForm(app, orderId = null, options = {}) {
 
   renderChips();
 
-  const initialWorks = order && order.works.length ? order.works : [{ name: '', cost: '' }];
+  const initialWorks =
+    order && order.works.length
+      ? order.works
+      : draft && Array.isArray(draft.works) && draft.works.length
+        ? draft.works
+        : [{ name: '', cost: '' }];
   for (const work of initialWorks) addWorkRow(work.name || '', work.cost == null ? '' : work.cost);
 
   const initialItems =
     order && order.items.length
       ? order.items
-      : [{ name: '', qty: 1, price_usd: '' }];
+      : draft && Array.isArray(draft.items) && draft.items.length
+        ? draft.items
+        : [{ name: '', qty: 1, price_usd: '' }];
   for (const item of initialItems) {
     addItemRow(item.name || '', item.qty == null ? 1 : item.qty, item.price_usd == null ? '' : item.price_usd);
   }
@@ -424,6 +443,44 @@ export async function openOrderForm(app, orderId = null, options = {}) {
   updatePreview();
 
   /* ----- модальное окно и сохранение ----- */
+
+  function saveDraft() {
+    if (editing) return;
+    const data = {
+      date: dateInput.value,
+      brand: brandInput.value,
+      model: modelInput.value,
+      works: [...workRows.querySelectorAll('.work-row')].map((row) => ({
+        name: row.querySelector('.work-name').value,
+        cost: row.querySelector('.work-cost').value
+      })),
+      items: [...itemRows.querySelectorAll('.item-row')].map((row) => ({
+        name: row.querySelector('.item-name').value,
+        qty: row.querySelector('.item-qty').value,
+        price_usd: row.querySelector('.item-price').value
+      })),
+      donorOn: donorOn.checked,
+      donorSum: donorSum.value
+    };
+    try {
+      localStorage.setItem(DRAFT_KEY, JSON.stringify(data));
+    } catch (_) {
+      /* переполнение localStorage не должно мешать вводу */
+    }
+  }
+
+  function clearDraft() {
+    if (editing) return;
+    try {
+      localStorage.removeItem(DRAFT_KEY);
+    } catch (_) {
+      /* ignore */
+    }
+  }
+
+  wrapper.addEventListener('input', saveDraft);
+  wrapper.addEventListener('change', saveDraft);
+  wrapper.addEventListener('click', saveDraft);
 
   let modal = null;
   let saveBtn = null;
@@ -491,6 +548,7 @@ export async function openOrderForm(app, orderId = null, options = {}) {
       const result = editing
         ? await call('orders.update', Object.assign({ id: orderId }, payload))
         : await call('orders.create', payload);
+      if (!editing) clearDraft();
       await app.refresh();
       if (modal) await modal.close();
       app.toast(editing ? 'Заказ обновлён' : 'Заказ добавлен');
@@ -515,7 +573,14 @@ export async function openOrderForm(app, orderId = null, options = {}) {
   }
 
   const actions = [
-    { label: 'Отмена', className: 'btn-ghost', onClick: () => modal && modal.close() },
+    {
+      label: 'Отмена',
+      className: 'btn-ghost',
+      onClick: () => {
+        clearDraft();
+        if (modal) modal.close();
+      }
+    },
     { label: 'Сохранить', className: 'btn-primary', onClick: () => save(false) }
   ];
   if (!editing) {
@@ -539,6 +604,7 @@ export async function openOrderForm(app, orderId = null, options = {}) {
   });
 
   saveBtn = modal.dialog.querySelector('.modal-foot .btn-primary');
+  if (draftRestored) app.toast('Черновик заказа восстановлен');
   refreshRate();
 }
 

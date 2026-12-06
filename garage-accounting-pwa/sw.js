@@ -1,7 +1,7 @@
 /* Service worker: cache-first + stale-while-revalidate.
    База в OPFS сюда не попадает — она и так хранится браузером. */
 
-const CACHE = 'garage-accounting-v12';
+const CACHE = 'garage-accounting-v13';
 const ASSETS = [
   './index.html',
   './manifest.json',
@@ -43,6 +43,10 @@ self.addEventListener('install', (event) => {
       .then((cache) => cache.addAll(ASSETS))
       .then(() => self.skipWaiting())
   );
+});
+
+self.addEventListener('message', (event) => {
+  if (event.data && event.data.type === 'SKIP_WAITING') self.skipWaiting();
 });
 
 self.addEventListener('activate', (event) => {

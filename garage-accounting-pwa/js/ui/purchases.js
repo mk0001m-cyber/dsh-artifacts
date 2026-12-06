@@ -61,6 +61,14 @@ function formatRate(value) {
 }
 
 async function openPurchaseForm(app) {
+  const DRAFT_KEY = 'garage.purchaseDraft.v1';
+  let draft = null;
+  try {
+    draft = JSON.parse(localStorage.getItem(DRAFT_KEY) || 'null');
+  } catch (_) {
+    draft = null;
+  }
+  const draftRestored = !!draft;
   let rate = num(app.state.settings.usd_rate, 92);
   let rateSeq = 0;
 
@@ -84,7 +92,9 @@ async function openPurchaseForm(app) {
         formatRate(rate)
       )} ₽</span></div>
       <div class="grid-2">
-        <label class="field"><span>Дата</span><input id="pf-date" type="date" value="${escAttr(todayISO())}"></label>
+        <label class="field"><span>Дата</span><input id="pf-date" type="date" value="${escAttr(
+          draft?.date || todayISO()
+        )}"></label>
         <label class="field"><span>Курс на дату</span><input id="pf-rate" value="${escAttr(
           formatRate(rate)
         )}" disabled></label>
@@ -196,8 +206,41 @@ async function openPurchaseForm(app) {
     updatePreview();
   });
 
-  addPosition();
+  const initialPositions =
+    draft && Array.isArray(draft.positions) && draft.positions.length ? draft.positions : [null];
+  for (const p of initialPositions) {
+    if (p) addPosition(p.name || '', p.qty == null ? 1 : p.qty, p.price_usd == null ? '' : p.price_usd);
+    else addPosition();
+  }
   updatePreview();
+
+  function saveDraft() {
+    const data = {
+      date: dateInput.value,
+      positions: [...positionsBox.querySelectorAll('.purchase-row')].map((row) => ({
+        name: row.querySelector('.p-name').value,
+        qty: row.querySelector('.p-qty').value,
+        price_usd: row.querySelector('.p-price').value
+      }))
+    };
+    try {
+      localStorage.setItem(DRAFT_KEY, JSON.stringify(data));
+    } catch (_) {
+      /* ignore */
+    }
+  }
+
+  function clearDraft() {
+    try {
+      localStorage.removeItem(DRAFT_KEY);
+    } catch (_) {
+      /* ignore */
+    }
+  }
+
+  wrapper.addEventListener('input', saveDraft);
+  wrapper.addEventListener('change', saveDraft);
+  wrapper.addEventListener('click', saveDraft);
 
   let modal = null;
   let saveBtn = null;
@@ -227,6 +270,7 @@ async function openPurchaseForm(app) {
         date: dateInput.value || todayISO(),
         positions
       });
+      clearDraft();
       await app.refresh();
       if (modal) await modal.close();
       app.toast(`Добавлено позиций: ${result.count} · курс ${formatRate(result.rate)} ₽`);
@@ -241,15 +285,23 @@ async function openPurchaseForm(app) {
 
   modal = app.modal({
     title: 'Закупка патронов',
-    subtitle: 'Склад пополнится со средневзвешенной ценой',
+    subtitle: draftRestored ? 'Черновик восстановлен' : 'Склад пополнится со средневзвешенной ценой',
     body: wrapper,
     wide: true,
     actions: [
-      { label: 'Отмена', className: 'btn-ghost', onClick: () => modal && modal.close() },
+      {
+        label: 'Отмена',
+        className: 'btn-ghost',
+        onClick: () => {
+          clearDraft();
+          if (modal) modal.close();
+        }
+      },
       { label: 'Сохранить', className: 'btn-primary', onClick: save }
     ]
   });
 
   saveBtn = modal.dialog.querySelector('.modal-foot .btn-primary');
+  if (draftRestored) app.toast('Черновик закупки восстановлен');
   refreshRate();
 }
