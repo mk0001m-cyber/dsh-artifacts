@@ -65,7 +65,6 @@ export async function openOrderForm(app, orderId = null, options = {}) {
         <b class="preview-total" id="of-total">0 ₽</b>
       </div>
       <div class="preview-grid">
-        <div><small>Работы</small><b id="of-works-sum">0 ₽</b></div>
         <div><small>Патроны</small><b id="of-items-sum">0 ₽</b></div>
         <div><small>Доноры</small><b id="of-donors-sum">0 ₽</b></div>
       </div>
@@ -515,7 +514,6 @@ export async function openOrderForm(app, orderId = null, options = {}) {
     const donor = donorOn.checked ? num(donorSum.value) : 0;
     const total = worksTotal + itemsRub + donor;
 
-    wrapper.querySelector('#of-works-sum').textContent = money(worksTotal);
     wrapper.querySelector('#of-items-sum').textContent = money(itemsRub);
     wrapper.querySelector('#of-donors-sum').textContent = money(donor);
     wrapper.querySelector('#of-total').textContent = money(total);

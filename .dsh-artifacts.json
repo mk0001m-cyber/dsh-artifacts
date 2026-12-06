@@ -6,8 +6,8 @@
       "title": "Гаражный учёт — PWA (этапы 1–4)",
       "kind": "html",
       "createdAt": "2026-12-05T16:16:33.175Z",
-      "updatedAt": "2026-12-06T17:24:42.024Z",
-      "rev": 20,
+      "updatedAt": "2026-12-06T17:26:20.327Z",
+      "rev": 21,
       "files": [
         "README.md",
         "css/styles.css",
@@ -45,7 +45,7 @@
         "vendor/wa-sqlite/src/sqlite-api.js",
         "vendor/wa-sqlite/src/sqlite-constants.js"
       ],
-      "description": "1.8.1 — убран общий итог по работам; остаются только названия и суммы по каждой работе."
+      "description": "1.8.2 — общий итог работ убран и из формы заказа; остаются только работы и их суммы."
     }
   },
   "tombstones": [
