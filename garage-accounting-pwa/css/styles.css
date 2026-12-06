@@ -633,6 +633,38 @@ label.field > span { font-size: 11px; font-weight: 700; color: var(--muted); tex
 }
 .seg-btn.active { background: var(--primary); color: #06101f; }
 
+.weekly-reminder {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 12px 14px;
+  margin-bottom: 12px;
+  border: 1px solid rgba(255, 183, 77, 0.45);
+  border-radius: 12px;
+  background: rgba(255, 183, 77, 0.1);
+}
+.weekly-reminder-text { flex: 1 1 220px; display: flex; flex-direction: column; gap: 2px; }
+.weekly-reminder-text b { font-size: 13px; }
+.weekly-reminder-text span { color: var(--muted); font-size: 12px; }
+.report-total {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin: 12px 0;
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+}
+.report-total > div:first-child { display: flex; flex-direction: column; gap: 2px; }
+.report-total span { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: 0.5px; font-weight: 700; }
+.report-total b { font-size: 24px; letter-spacing: -0.5px; }
+.report-breakdown { color: var(--muted); font-size: 12px; }
+.boss-table small { color: var(--muted); font-weight: 400; }
+
 .kpi-row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 10px 0; }
 .kpi {
   background: var(--surface);

@@ -492,6 +492,72 @@ async function getOrderItems(orderId) {
   ]);
 }
 
+/**
+ * Упрощённый отчёт для начальства: только моя доля — 50% от работ и 100% доноров.
+ * Исходные суммы работ в отчёт не попадают.
+ */
+async function weeklyReport(payload) {
+  const p = payload || {};
+  const from = normalizeDay(p.from);
+  const to = normalizeDay(p.to);
+  if (from > to) throw new Error('Дата начала больше даты окончания');
+
+  const orderRows = await all(
+    `SELECT id, date, auto, car_year, donor_sum FROM orders
+     WHERE date >= ? AND date <= ? ORDER BY date, id`,
+    [from, to]
+  );
+  const workRows = await all(
+    `SELECT w.order_id, w.name, w.cost FROM order_works w
+     JOIN orders o ON o.id = w.order_id
+     WHERE o.date >= ? AND o.date <= ? ORDER BY w.order_id, w.id`,
+    [from, to]
+  );
+  const worksByOrder = new Map();
+  for (const work of workRows) {
+    if (!worksByOrder.has(work.order_id)) worksByOrder.set(work.order_id, []);
+    worksByOrder.get(work.order_id).push({
+      name: work.name,
+      myShare: round2(Number(work.cost) / 2)
+    });
+  }
+
+  const orders = orderRows.map((o) => {
+    const works = worksByOrder.get(o.id) || [];
+    const worksShare = round2(works.reduce((sum, w) => sum + w.myShare, 0));
+    const donor = round2(o.donor_sum);
+    return {
+      id: o.id,
+      date: o.date,
+      auto: o.auto,
+      car_year: o.car_year == null ? null : Number(o.car_year),
+      works,
+      worksShare,
+      donor,
+      total: round2(worksShare + donor)
+    };
+  });
+
+  const worksShare = round2(orders.reduce((sum, o) => sum + o.worksShare, 0));
+  const donorTotal = round2(orders.reduce((sum, o) => sum + o.donor, 0));
+  return {
+    from,
+    to,
+    orders,
+    orderCount: orders.length,
+    worksShare,
+    donorTotal,
+    total: round2(worksShare + donorTotal)
+  };
+}
+
+async function markWeeklyReport(week) {
+  const value = String(week || '');
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) throw new Error('Некорректная неделя отчёта');
+  await setSetting('last_weekly_report', value);
+  return { value };
+}
+
 async function getOrder(orderId) {
   const order = await one(
     'SELECT id, date, auto, car_year, donor_sum, rate, created_at FROM orders WHERE id = ?',
@@ -1791,6 +1857,8 @@ const handlers = {
   'orders.list': () => listOrders(),
   'orders.listArchived': () => listOrders('archived'),
   'orders.export': () => listOrders('all'),
+  'weekly.report': (p) => weeklyReport(p),
+  'weekly.markSent': (p) => markWeeklyReport(p && p.week),
   'orders.get': (p) => getOrder(Number(p && p.id)),
   'orders.create': (p) => createOrder(p),
   'orders.update': (p) => updateOrder(Number(p && p.id), p),

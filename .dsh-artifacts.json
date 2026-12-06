@@ -6,8 +6,8 @@
       "title": "Гаражный учёт — PWA (этапы 1–4)",
       "kind": "html",
       "createdAt": "2026-12-05T16:16:33.175Z",
-      "updatedAt": "2026-12-06T17:26:20.327Z",
-      "rev": 21,
+      "updatedAt": "2026-12-06T18:36:17.591Z",
+      "rev": 22,
       "files": [
         "README.md",
         "css/styles.css",
@@ -45,7 +45,7 @@
         "vendor/wa-sqlite/src/sqlite-api.js",
         "vendor/wa-sqlite/src/sqlite-constants.js"
       ],
-      "description": "1.8.2 — общий итог работ убран и из формы заказа; остаются только работы и их суммы."
+      "description": "1.9.0 — отчёт «Моя доля» (работы 50%) для мессенджера и напоминание в четверг/пятницу."
     }
   },
   "tombstones": [

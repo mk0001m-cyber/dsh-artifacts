@@ -17,7 +17,9 @@ export const DEFAULT_SETTINGS = {
   purchase_carry: '0',
   // Даты резервного копирования (локальная дата YYYY-MM-DD).
   last_auto_backup: '',
-  last_export: ''
+  last_export: '',
+  // Неделя (YYYY-MM-DD, понедельник), за которую отчёт отправлен начальству.
+  last_weekly_report: ''
 };
 
 export const DDL = `

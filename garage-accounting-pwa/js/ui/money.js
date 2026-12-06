@@ -5,6 +5,7 @@ import {
   num,
   dateRu,
   dateTimeRu,
+  todayISO,
   errorText
 } from '../format.js';
 import { renderDashboard } from './dashboard.js';
@@ -36,12 +37,22 @@ export async function render(root, app) {
       <button class="seg-btn active" type="button" data-seg="salary" role="tab">Расчёт</button>
       <button class="seg-btn" type="button" data-seg="receipts" role="tab">Квитки</button>
       <button class="seg-btn" type="button" data-seg="dashboard" role="tab">Аналитика</button>
+      <button class="seg-btn" type="button" data-seg="boss" role="tab">Отчёт</button>
     </div>
+    <div id="weekly-reminder"></div>
     <div id="money-body"></div>
   `;
 
   const body = root.querySelector('#money-body');
   const segRoot = root.querySelector('#money-seg');
+  const reminderBox = root.querySelector('#weekly-reminder');
+
+  async function showSeg(seg) {
+    segRoot.querySelectorAll('[data-seg]').forEach((b) => {
+      b.classList.toggle('active', b.dataset.seg === seg);
+    });
+    await showSegment(seg, body, app);
+  }
 
   root.querySelector('#money-refresh').addEventListener('click', async (e) => {
     const btn = e.currentTarget;
@@ -56,22 +67,210 @@ export async function render(root, app) {
   segRoot.addEventListener('click', async (e) => {
     const btn = e.target.closest('[data-seg]');
     if (!btn) return;
-    const seg = btn.dataset.seg;
-    if (!seg) return;
-    segRoot.querySelectorAll('[data-seg]').forEach((b) => {
-      b.classList.toggle('active', b.dataset.seg === seg);
-    });
-    await showSegment(seg, body, app);
+    await showSeg(btn.dataset.seg);
   });
 
-  await showSegment('salary', body, app);
+  renderWeeklyReminder(reminderBox, app, () => showSeg('boss'));
+  await showSeg('salary');
+}
+
+function addDaysISO(iso, delta) {
+  const [y, m, d] = iso.split('-').map(Number);
+  const date = new Date(y, m - 1, d + delta);
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(
+    date.getDate()
+  ).padStart(2, '0')}`;
+}
+
+function mondayOf(iso) {
+  const [y, m, d] = iso.split('-').map(Number);
+  const day = new Date(y, m - 1, d).getDay();
+  return addDaysISO(iso, -((day + 6) % 7));
+}
+
+function renderWeeklyReminder(box, app, openReport) {
+  if (!box) return;
+  const today = todayISO();
+  const weekday = new Date(`${today}T12:00:00`).getDay();
+  const isThursday = weekday === 4;
+  const isFriday = weekday === 5;
+  const sentWeek = app.state.settings.last_weekly_report || '';
+  box.innerHTML = '';
+  if ((!isThursday && !isFriday) || sentWeek === mondayOf(today)) return;
+  const text = isFriday
+    ? 'Сегодня пятница — пора отправить отчёт начальству.'
+    : 'Завтра пятница — подготовьте отчёт начальству.';
+  box.innerHTML = `
+    <div class="weekly-reminder" id="weekly-reminder-card">
+      <div class="weekly-reminder-text">
+        <b>${isFriday ? 'Пятница: отчёт' : 'Напоминание: пятница'}</b>
+        <span>${text}</span>
+      </div>
+      <button class="btn btn-primary btn-sm" id="weekly-reminder-open" type="button">Открыть отчёт</button>
+    </div>`;
+  box.querySelector('#weekly-reminder-open').addEventListener('click', openReport);
+  box.querySelector('#weekly-reminder-card').addEventListener('click', (e) => {
+    if (e.target.closest('button')) return;
+    openReport();
+  });
 }
 
 async function showSegment(seg, body, app) {
   body.innerHTML = '';
   if (seg === 'dashboard') await renderDashboard(body, app);
   else if (seg === 'receipts') await renderReceipts(body, app);
+  else if (seg === 'boss') await renderBossReport(body, app);
   else await renderSalary(body, app);
+}
+
+/* ------------------------------------------------------------------ */
+/*  Отчёт для начальства: только моя доля                             */
+/* ------------------------------------------------------------------ */
+
+function bossReportText(report) {
+  const lines = [`Моя доля за ${dateRu(report.from)} — ${dateRu(report.to)}`, ''];
+  for (const order of report.orders) {
+    lines.push(`${dateRu(order.date)} · ${order.auto}${order.car_year ? `, ${order.car_year}` : ''}`);
+    if (order.works.length) {
+      for (const work of order.works) lines.push(`• ${work.name} — ${money(work.myShare)}`);
+    } else {
+      lines.push('• работ нет');
+    }
+    if (order.donor) lines.push(`• Доноры — ${money(order.donor)}`);
+    lines.push(`Итого: ${money(order.total)}`, '');
+  }
+  lines.push(`Всего моя доля: ${money(report.total)}`);
+  return lines.join('\n');
+}
+
+async function markWeeklyReportSent(app, report) {
+  const week = mondayOf(report.to);
+  await call('weekly.markSent', { week });
+  app.state.settings.last_weekly_report = week;
+  const box = document.querySelector('#weekly-reminder');
+  if (box) box.innerHTML = '';
+}
+
+async function renderBossReport(body, app) {
+  const today = todayISO();
+  body.innerHTML = `
+    <div class="card">
+      <div class="card-title">Моя доля для начальства</div>
+      <div class="grid-2">
+        <label class="field"><span>С</span><input id="boss-from" type="date" value="${mondayOf(today)}"></label>
+        <label class="field"><span>По</span><input id="boss-to" type="date" value="${today}"></label>
+      </div>
+      <button class="btn btn-ghost btn-block" id="boss-load" type="button" style="margin-top:10px">Показать</button>
+      <div class="rate-note">Упрощённый отчёт: работы — 50% от стоимости, доноры — полностью. Исходные суммы работ не показываются.</div>
+    </div>
+    <div id="boss-report"></div>`;
+
+  const fromInput = body.querySelector('#boss-from');
+  const toInput = body.querySelector('#boss-to');
+  const reportBox = body.querySelector('#boss-report');
+
+  async function load() {
+    const from = fromInput.value || mondayOf(today);
+    const to = toInput.value || today;
+    if (from > to) {
+      app.toast('Дата начала больше даты окончания', 'error');
+      return;
+    }
+    reportBox.innerHTML = '<div class="empty">Загрузка…</div>';
+    try {
+      const report = await call('weekly.report', { from, to });
+      if (!report.orders.length) {
+        reportBox.innerHTML = '<div class="empty">За этот период заказов нет.</div>';
+        return;
+      }
+
+      const orderRows = report.orders
+        .map((order) => {
+          const works = order.works.length
+            ? `<div class="works-detail">${order.works
+                .map(
+                  (work) =>
+                    `<div class="works-detail-row"><span>${escHtml(work.name)}</span><b>${money(
+                      work.myShare
+                    )}</b></div>`
+                )
+                .join('')}</div>`
+            : '<span class="works-empty">—</span>';
+          return `<tr>
+            <td class="nowrap">${escHtml(dateRu(order.date))}</td>
+            <td>${escHtml(order.auto)}${order.car_year ? `<small> · ${order.car_year}</small>` : ''}</td>
+            <td class="num works-td">${works}</td>
+            <td class="num">${order.donor ? money(order.donor) : '—'}</td>
+            <td class="num"><b>${money(order.total)}</b></td>
+          </tr>`;
+        })
+        .join('');
+
+      reportBox.innerHTML = `
+        <div class="report-total">
+          <div><span>Моя доля за период</span><b>${money(report.total)}</b></div>
+          <div class="report-breakdown">Работы 50% — ${money(report.worksShare)} · Доноры — ${money(report.donorTotal)}</div>
+        </div>
+        <div class="table-wrap"><table class="calc-table boss-table">
+          <thead><tr><th>Дата</th><th>Авто</th><th class="num">Работы, 50%</th><th class="num">Доноры</th><th class="num">Итого</th></tr></thead>
+          <tbody>${orderRows}</tbody>
+          <tfoot><tr><td colspan="4">Всего моя доля</td><td class="num">${money(report.total)}</td></tr></tfoot>
+        </table></div>
+        <div class="row" style="margin-top:10px;flex-wrap:wrap">
+          <button class="btn btn-primary" id="boss-copy" type="button">Скопировать для мессенджера</button>
+          <button class="btn btn-ghost" id="boss-download" type="button">Скачать TXT</button>
+          ${
+            navigator.share
+              ? '<button class="btn btn-ghost" id="boss-share" type="button">Поделиться</button>'
+              : ''
+          }
+        </div>
+        <div class="rate-note">После копирования или отправки напоминание в пятницу скроется.</div>`;
+
+      reportBox.querySelector('#boss-copy').addEventListener('click', async () => {
+        try {
+          await navigator.clipboard.writeText(bossReportText(report));
+          await markWeeklyReportSent(app, report);
+          app.toast('Отчёт скопирован — вставьте в мессенджер');
+        } catch (e) {
+          app.toast('Не удалось скопировать текст', 'error');
+        }
+      });
+
+      reportBox.querySelector('#boss-download').addEventListener('click', async () => {
+        const blob = new Blob([bossReportText(report)], { type: 'text/plain;charset=utf-8' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `moya-dolya-${report.to}.txt`;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 10000);
+        await markWeeklyReportSent(app, report);
+        app.toast('Файл отчёта скачан');
+      });
+
+      const shareBtn = reportBox.querySelector('#boss-share');
+      if (shareBtn) {
+        shareBtn.addEventListener('click', async () => {
+          try {
+            await navigator.share({ title: 'Моя доля', text: bossReportText(report) });
+            await markWeeklyReportSent(app, report);
+          } catch (e) {
+            if (e && e.name === 'AbortError') return;
+            app.toast(errorText(e), 'error');
+          }
+        });
+      }
+    } catch (e) {
+      reportBox.innerHTML = '';
+      app.toast(errorText(e), 'error');
+    }
+  }
+
+  body.querySelector('#boss-load').addEventListener('click', load);
+  await load();
 }
 
 /* ------------------------------------------------------------------ */
