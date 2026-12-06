@@ -20,9 +20,12 @@ export async function openOrderForm(app, orderId = null, options = {}) {
   const editing = orderId != null;
   const quick = !!options.quick;
   const order = editing ? await call('orders.get', { id: orderId }) : null;
+  const template = !editing && options.template ? options.template : null;
+  const templateFull = template ? await call('orders.get', { id: template.id }) : null;
+  const source = order || templateFull || template;
   const DRAFT_KEY = 'garage.orderDraft.v1';
   let draft = null;
-  if (!editing) {
+  if (!editing && !template) {
     try {
       draft = JSON.parse(localStorage.getItem(DRAFT_KEY) || 'null');
     } catch (_) {
@@ -49,7 +52,7 @@ export async function openOrderForm(app, orderId = null, options = {}) {
   let rate = num(order && order.rate, num(app.state.settings.usd_rate, 92));
   let rateSeq = 0;
 
-  const initialAuto = order ? splitAuto(order.auto, brands) : { brand: draft?.brand || '', model: draft?.model || '' };
+  const initialAuto = source ? splitAuto(source.auto, brands) : { brand: draft?.brand || '', model: draft?.model || '' };
 
   const wrapper = document.createElement('div');
   wrapper.className = 'order-form';
@@ -73,7 +76,7 @@ export async function openOrderForm(app, orderId = null, options = {}) {
       )} ₽</span></div>
       <div class="grid-2">
         <label class="field"><span>Дата</span><input id="of-date" type="date" value="${escAttr(
-          order ? order.date : draft?.date || todayISO()
+          editing ? order.date : template ? todayISO() : draft?.date || todayISO()
         )}"></label>
         <label class="field"><span>Курс на дату</span><input id="of-rate" value="${escAttr(
           formatRate(rate)
@@ -105,11 +108,11 @@ export async function openOrderForm(app, orderId = null, options = {}) {
       <button class="btn-add" id="of-add-item" type="button">+ Патрон</button>
       <datalist id="of-patron-list"></datalist>
       <label class="check-row"><input type="checkbox" id="of-donor-on" ${
-        order ? (num(order.donor_sum) > 0 ? 'checked' : '') : draft?.donorOn ? 'checked' : ''
+        source ? (num(source.donor_sum) > 0 ? 'checked' : '') : draft?.donorOn ? 'checked' : ''
       }> Доноры</label>
       <div class="donor-input">
         <label class="field"><span>Сумма доноров, ₽</span><input id="of-donor-sum" type="number" min="0" step="0.01" inputmode="decimal" value="${escAttr(
-          String(order ? num(order.donor_sum) : draft?.donorSum != null ? num(draft.donorSum) : 0)
+          String(source ? num(source.donor_sum) : draft?.donorSum != null ? num(draft.donorSum) : 0)
         )}"></label>
       </div>
     </div>`;
@@ -328,7 +331,7 @@ export async function openOrderForm(app, orderId = null, options = {}) {
     if (donorOn.checked && donorSum.value === '') donorSum.value = '0';
     updatePreview();
   }
-  donorOn.checked = order ? num(order.donor_sum) > 0 : !!draft?.donorOn;
+  donorOn.checked = source ? num(source.donor_sum) > 0 : !!draft?.donorOn;
   donorSum.disabled = !donorOn.checked;
   donorOn.addEventListener('change', syncDonor);
   donorSum.addEventListener('input', updatePreview);
@@ -422,16 +425,16 @@ export async function openOrderForm(app, orderId = null, options = {}) {
   renderChips();
 
   const initialWorks =
-    order && order.works.length
-      ? order.works
+    source && source.works.length
+      ? source.works
       : draft && Array.isArray(draft.works) && draft.works.length
         ? draft.works
         : [{ name: '', cost: '' }];
   for (const work of initialWorks) addWorkRow(work.name || '', work.cost == null ? '' : work.cost);
 
   const initialItems =
-    order && order.items.length
-      ? order.items
+    source && source.items.length
+      ? source.items
       : draft && Array.isArray(draft.items) && draft.items.length
         ? draft.items
         : [{ name: '', qty: 1, price_usd: '' }];
@@ -592,12 +595,20 @@ export async function openOrderForm(app, orderId = null, options = {}) {
   }
 
   modal = app.modal({
-    title: editing ? 'Редактирование заказа' : quick ? 'Быстрый заказ' : 'Новый заказ',
+    title: editing
+      ? 'Редактирование заказа'
+      : template
+        ? 'Повторить заказ'
+        : quick
+          ? 'Быстрый заказ'
+          : 'Новый заказ',
     subtitle: editing
       ? 'Изменения пересчитают склад по дельте'
-      : quick
-        ? 'После сохранения форма откроется снова для следующего заказа'
-        : 'Патроны спишутся со склада по средней цене',
+      : template
+        ? 'Данные скопированы; при сохранении создастся новый заказ'
+        : quick
+          ? 'После сохранения форма откроется снова для следующего заказа'
+          : 'Патроны спишутся со склада по средней цене',
     body: wrapper,
     wide: true,
     actions

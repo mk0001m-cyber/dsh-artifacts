@@ -468,15 +468,16 @@ async function applyStockDelta(oldItems, newItems) {
 /*  Заказы                                                            */
 /* ------------------------------------------------------------------ */
 
-async function listOrders() {
+async function listOrders(mode = 'active') {
+  const where = mode === 'all' ? '1 = 1' : mode === 'archived' ? 'o.archived = 1' : 'o.archived = 0';
   const rows = await all(`
-    SELECT o.id, o.date, o.auto, o.donor_sum, o.rate, o.created_at,
+    SELECT o.id, o.date, o.auto, o.donor_sum, o.rate, o.archived, o.created_at,
       COALESCE((SELECT SUM(w.cost) FROM order_works w WHERE w.order_id = o.id), 0) AS works_sum,
       COALESCE((SELECT SUM(i.total_rub) FROM order_items i WHERE i.order_id = o.id), 0) AS items_rub,
       COALESCE((SELECT SUM(i.qty * i.price_usd) FROM order_items i WHERE i.order_id = o.id), 0) AS items_usd,
       (SELECT COUNT(*) FROM order_items i WHERE i.order_id = o.id) AS items_count
     FROM orders o
-    WHERE o.archived = 0
+    WHERE ${where}
     ORDER BY o.date DESC, o.id DESC
   `);
   return rows.map((o) => {
@@ -489,6 +490,7 @@ async function listOrders() {
       auto: o.auto,
       donor_sum: donor,
       rate: Number(o.rate),
+      archived: Number(o.archived) || 0,
       works_sum: works,
       items_rub: itemsRub,
       items_usd: round2(o.items_usd),
@@ -1669,6 +1671,8 @@ const handlers = {
   'rate.forDate': (p) => getRateForDate(p && p.date).then((rate) => ({ rate })),
 
   'orders.list': () => listOrders(),
+  'orders.listArchived': () => listOrders('archived'),
+  'orders.export': () => listOrders('all'),
   'orders.get': (p) => getOrder(Number(p && p.id)),
   'orders.create': (p) => createOrder(p),
   'orders.update': (p) => updateOrder(Number(p && p.id), p),

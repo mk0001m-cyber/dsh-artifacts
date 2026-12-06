@@ -1,5 +1,5 @@
 import { call } from '../db.js';
-import { escHtml, money, dateRu, dateTimeRu, num, plural, errorText } from '../format.js';
+import { escHtml, money, dateRu, dateTimeRu, num, plural, todayISO, errorText } from '../format.js';
 
 export async function render(root, app) {
   const settings = app.state.settings;
@@ -110,6 +110,16 @@ export async function render(root, app) {
           <b>garage.db.bak</b>.
         </div>
         <div class="rate-note" id="storage-note"></div>
+      </section>
+
+      <section class="card">
+        <div class="card-title">Экспорт для Excel</div>
+        <div class="data-actions">
+          <button class="btn btn-ghost btn-block" id="export-orders-csv" type="button">📄 Заказы · CSV</button>
+          <button class="btn btn-ghost btn-block" id="export-stock-csv" type="button">📦 Склад · CSV</button>
+          <button class="btn btn-ghost btn-block" id="export-salary-csv" type="button">💰 Зарплаты · CSV</button>
+        </div>
+        <div class="rate-note">CSV с разделителем «;» и BOM — открывается в Excel.</div>
       </section>
 
       <section class="card">
@@ -486,6 +496,74 @@ export async function render(root, app) {
     }
   });
 
+  root.querySelector('#export-orders-csv').addEventListener('click', async (event) => {
+    const btn = event.currentTarget;
+    btn.disabled = true;
+    try {
+      const orders = await call('orders.export');
+      downloadCsv(
+        `zakazy-${todayISO()}.csv`,
+        ['Дата', 'Автомобиль', 'Работы, ₽', 'Патроны, ₽', 'Доноры, ₽', 'Итого, ₽', 'Курс', 'Архив'],
+        orders.map((o) => [
+          o.date,
+          o.auto,
+          csvNum(o.works_sum),
+          csvNum(o.items_rub),
+          csvNum(o.donor_sum),
+          csvNum(o.total),
+          csvNum(o.rate),
+          o.archived ? 'да' : 'нет'
+        ])
+      );
+      app.toast('CSV заказов скачан');
+    } catch (e) {
+      app.toast(errorText(e), 'error');
+    } finally {
+      btn.disabled = false;
+    }
+  });
+
+  root.querySelector('#export-stock-csv').addEventListener('click', (event) => {
+    const btn = event.currentTarget;
+    try {
+      downloadCsv(
+        `sklad-${todayISO()}.csv`,
+        ['Название', 'Остаток, шт.', 'Средняя, $', 'Сумма, $'],
+        app.state.stock.map((s) => [s.name, csvNum(s.qty), csvNum(s.avg_price_usd), csvNum(s.total_usd)])
+      );
+      app.toast('CSV склада скачан');
+    } catch (e) {
+      app.toast(errorText(e), 'error');
+    } finally {
+      btn.disabled = false;
+    }
+  });
+
+  root.querySelector('#export-salary-csv').addEventListener('click', async (event) => {
+    const btn = event.currentTarget;
+    btn.disabled = true;
+    try {
+      const receipts = await call('salary.receipts');
+      downloadCsv(
+        `zarplaty-${todayISO()}.csv`,
+        ['Период', 'Начислено, ₽', 'Аренда, ₽', 'Выплачено, ₽', 'К выплате, ₽', 'Создан'],
+        receipts.map((r) => [
+          `${r.period_start} - ${r.period_end}`,
+          csvNum(r.accrued),
+          csvNum(r.rent_amount),
+          csvNum(r.paid_amount),
+          csvNum(r.total_final),
+          r.created_at || ''
+        ])
+      );
+      app.toast('CSV зарплат скачан');
+    } catch (e) {
+      app.toast(errorText(e), 'error');
+    } finally {
+      btn.disabled = false;
+    }
+  });
+
   if (navigator.storage && navigator.storage.estimate) {
     navigator.storage
       .estimate()
@@ -495,6 +573,30 @@ export async function render(root, app) {
       })
       .catch(() => {});
   }
+}
+
+function csvNum(value) {
+  const n = Number(value);
+  return Number.isFinite(n) ? String(n).replace('.', ',') : '';
+}
+
+function csvCell(value) {
+  let text = String(value == null ? '' : value);
+  if (/^[=+@]/.test(text)) text = "'" + text;
+  return '"' + text.replace(/"/g, '""') + '"';
+}
+
+function downloadCsv(name, headers, rows) {
+  const lines = [headers, ...rows].map((row) => row.map(csvCell).join(';'));
+  const blob = new Blob(['\uFEFF' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 15000);
 }
 
 function formatRate(value) {
