@@ -8,8 +8,7 @@ import * as moneyView from './ui/money.js';
 import * as pricesView from './ui/prices.js';
 import * as settingsView from './ui/settings.js';
 
-const APP_VERSION = '1.3.6 · этап 4';
-const IS_FIREFOX = /firefox|fxios/i.test(navigator.userAgent);
+const APP_VERSION = '1.3.7 · этап 4';
 
 const views = {
   orders: ordersView,
@@ -315,14 +314,6 @@ async function boot() {
   const wantQuick = initial === 'quick';
   app.active = views[initial] ? initial : 'orders';
   updateTabs();
-  if (IS_FIREFOX && !wantQuick && !location.hash) {
-    history.replaceState({ tab: app.active, root: true }, '', location.href);
-    history.pushState(
-      { tab: app.active, guard: true },
-      '',
-      location.pathname + location.search + '#' + app.active
-    );
-  }
   document.getElementById('boot').classList.add('hidden');
   document.getElementById('app').classList.remove('hidden');
   await renderActive();
@@ -357,9 +348,6 @@ document.addEventListener('DOMContentLoaded', () => {
     if (activeModalClose) {
       activeModalClose();
       return;
-    }
-    if (IS_FIREFOX && event.state && event.state.root) {
-      toast('Нажмите «Назад» ещё раз, чтобы выйти');
     }
   });
 
