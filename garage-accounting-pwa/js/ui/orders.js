@@ -190,7 +190,7 @@ function orderCard(order, archivedView) {
         </div>
       </div>
       <div class="order-works">
-        <div class="order-works-head"><span>Работы</span><b>${money(order.works_sum)}</b></div>
+        <div class="order-works-title">Работы</div>
         ${
           order.works && order.works.length
             ? `<ul class="order-works-list">${order.works

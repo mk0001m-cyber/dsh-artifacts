@@ -9,23 +9,18 @@ import {
 } from '../format.js';
 import { renderDashboard } from './dashboard.js';
 
-/** Работы заказа строками: сумма без ремней + расшифровка всех работ. */
+/** Работы заказа строками: названия и суммы; без общего итога. */
 function worksCell(order) {
   const works = Array.isArray(order.works) ? order.works : [];
-  const hasRemni = works.some((w) => String(w.name).trim().toLowerCase() === 'ремни');
-  const details = works.length
-    ? `<div class="works-detail">${works
-        .map((w) => {
-          const remni = String(w.name).trim().toLowerCase() === 'ремни';
-          return `<div class="works-detail-row${remni ? ' works-detail-remni' : ''}"${
-            remni ? ' title="Ремни учтены отдельно в доле"' : ''
-          }><span>${escHtml(w.name)}</span><b>${money(w.cost)}</b></div>`;
-        })
-        .join('')}</div>`
-    : '';
-  return `<div class="works-cell"><b>${money(order.workSum)}</b>${
-    hasRemni ? '<small>без ремней</small>' : ''
-  }${details}</div>`;
+  if (!works.length) return '<span class="works-empty">—</span>';
+  return `<div class="works-detail">${works
+    .map((w) => {
+      const remni = String(w.name).trim().toLowerCase() === 'ремни';
+      return `<div class="works-detail-row${remni ? ' works-detail-remni' : ''}"${
+        remni ? ' title="Ремни учтены отдельно в доле"' : ''
+      }><span>${escHtml(w.name)}</span><b>${money(w.cost)}</b></div>`;
+    })
+    .join('')}</div>`;
 }
 
 export async function render(root, app) {
@@ -579,7 +574,6 @@ function buildReceiptText(slip) {
     `Ремни: ${money(slip.remniRevenue)}`,
     `Закупка 100%: ${money(slip.purchaseFull)}`,
     `Доля с ремней: ${money(slip.shareJ)}`,
-    `Работы (кроме ремней): ${money(slip.worksTotal)}`,
     `Доноры: ${money(slip.donorTotal)}`,
     `Начислено: ${money(slip.accrued)}`,
     `Аренда: ${money(slip.rentAmount)} (${(slip.rentMonths || []).join(', ') || '—'})`,

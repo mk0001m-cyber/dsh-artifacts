@@ -6,8 +6,8 @@
       "title": "Гаражный учёт — PWA (этапы 1–4)",
       "kind": "html",
       "createdAt": "2026-12-05T16:16:33.175Z",
-      "updatedAt": "2026-12-06T16:09:57.359Z",
-      "rev": 19,
+      "updatedAt": "2026-12-06T17:24:42.024Z",
+      "rev": 20,
       "files": [
         "README.md",
         "css/styles.css",
@@ -45,7 +45,7 @@
         "vendor/wa-sqlite/src/sqlite-api.js",
         "vendor/wa-sqlite/src/sqlite-constants.js"
       ],
-      "description": "1.8.0 — работы раскрываются по названиям и суммам в карточках, зарплате, квитках и CSV."
+      "description": "1.8.1 — убран общий итог по работам; остаются только названия и суммы по каждой работе."
     }
   },
   "tombstones": [

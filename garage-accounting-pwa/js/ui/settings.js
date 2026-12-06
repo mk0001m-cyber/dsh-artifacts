@@ -440,12 +440,11 @@ export async function render(root, app) {
       const orders = await call('orders.export');
       downloadCsv(
         `zakazy-${todayISO()}.csv`,
-        ['Дата', 'Автомобиль', 'Год', 'Работы, ₽', 'Работы (детали)', 'Патроны, ₽', 'Доноры, ₽', 'Итого, ₽', 'Архив'],
+        ['Дата', 'Автомобиль', 'Год', 'Работы (детали)', 'Патроны, ₽', 'Доноры, ₽', 'Итого, ₽', 'Архив'],
         orders.map((o) => [
           o.date,
           o.auto,
           o.car_year || '',
-          csvNum(o.works_sum),
           (o.works || []).map((w) => `${w.name} — ${csvNum(w.cost)}`).join('; '),
           csvNum(o.items_rub),
           csvNum(o.donor_sum),

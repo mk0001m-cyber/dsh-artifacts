@@ -373,6 +373,7 @@ label.field > span { font-size: 11px; font-weight: 700; color: var(--muted); tex
   border-top: 1px solid var(--border);
 }
 .order-works { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--border); }
+.order-works-title { font-size: 10.5px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.5px; font-weight: 700; }
 .order-works-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
 .order-works-head span { font-size: 10.5px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.5px; font-weight: 700; }
 .order-works-head b { font-size: 14.5px; font-variant-numeric: tabular-nums; }
@@ -726,6 +727,7 @@ label.field > span { font-size: 11px; font-weight: 700; color: var(--muted); tex
 .works-detail-row span { text-align: left; }
 .works-detail-row b { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }
 .works-detail-remni { color: var(--muted-2); font-style: italic; }
+.works-empty { color: var(--muted-2); }
 
 .receipt-list { display: flex; flex-direction: column; gap: 9px; }
 .receipt-card {
