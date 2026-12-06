@@ -55,19 +55,6 @@ export async function render(root, app) {
       </section>
 
       <section class="card">
-        <div class="card-title">Работы для чипсов</div>
-        <div class="grid-2">
-          <label class="field"><span>Название работы</span><input id="chip-work-name" type="text" autocomplete="off" placeholder="Например, Замена масла"></label>
-          <label class="field"><span>Сумма, ₽</span><input id="chip-work-price" type="number" min="0" step="1" inputmode="decimal" placeholder="1500"></label>
-        </div>
-        <button class="btn btn-primary btn-block" id="chip-work-add" type="button" style="margin-top:10px">Добавить работу</button>
-        <div class="chips" id="chip-works" style="margin-top:12px"></div>
-        <div class="rate-note">
-          Добавленные работы появятся в форме заказа как чипсы. Полный список с редактированием и удалением — в «Справочниках».
-        </div>
-      </section>
-
-      <section class="card">
         <div class="card-title">Данные</div>
         <div class="data-actions">
           <button class="btn btn-ghost btn-block" id="export-db" type="button">⬇ Скачать базу (garage.db)</button>
@@ -127,49 +114,6 @@ export async function render(root, app) {
 
   const rentInput = root.querySelector('#set-rent');
   const carryInput = root.querySelector('#set-carry');
-  const chipNameInput = root.querySelector('#chip-work-name');
-  const chipPriceInput = root.querySelector('#chip-work-price');
-  const chipWorks = root.querySelector('#chip-works');
-
-  function renderChipWorks() {
-    const works = app.state.works || [];
-    chipWorks.innerHTML = works.length
-      ? works
-          .map(
-            (work) =>
-              `<span class="chip chip-static">${escHtml(work.name)} · ${money(work.price)}</span>`
-          )
-          .join('')
-      : '<span class="rate-note">Пока нет работ — добавьте первую.</span>';
-  }
-  renderChipWorks();
-
-  root.querySelector('#chip-work-add').addEventListener('click', async (event) => {
-    const btn = event.currentTarget;
-    const name = chipNameInput.value.trim();
-    const price = Number(chipPriceInput.value);
-    if (!name) {
-      app.toast('Укажите название работы', 'error');
-      chipNameInput.focus();
-      return;
-    }
-    if (!Number.isFinite(price) || price < 0) {
-      app.toast('Укажите корректную сумму', 'error');
-      chipPriceInput.focus();
-      return;
-    }
-    btn.disabled = true;
-    btn.textContent = 'Сохранение…';
-    try {
-      await call('prices.works.upsert', { name, price });
-      await app.refresh();
-      app.toast('Работа добавлена — появится чипсом в заказе');
-    } catch (e) {
-      btn.disabled = false;
-      btn.textContent = 'Добавить работу';
-      app.toast(errorText(e), 'error');
-    }
-  });
 
   carryInput.addEventListener('change', async () => {
     carryInput.disabled = true;

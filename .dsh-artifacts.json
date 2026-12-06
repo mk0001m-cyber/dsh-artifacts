@@ -6,8 +6,8 @@
       "title": "Гаражный учёт — PWA (этапы 1–4)",
       "kind": "html",
       "createdAt": "2026-12-05T16:16:33.175Z",
-      "updatedAt": "2026-12-06T14:41:50.306Z",
-      "rev": 17,
+      "updatedAt": "2026-12-06T15:52:07.829Z",
+      "rev": 18,
       "files": [
         "README.md",
         "css/styles.css",
@@ -45,7 +45,7 @@
         "vendor/wa-sqlite/src/sqlite-api.js",
         "vendor/wa-sqlite/src/sqlite-constants.js"
       ],
-      "description": "1.7.1 — быстрые работы в настройках, все работы показываются чипсами в форме заказа."
+      "description": "1.7.2 — работы-чипсы перенесены из настроек в «Справочники» с превью и подсказкой."
     }
   },
   "tombstones": [

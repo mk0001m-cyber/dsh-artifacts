@@ -26,9 +26,21 @@ export async function render(root, app) {
       <div class="view-head">
         <div>
           <h2>Справочники</h2>
-          <p>Прайс патронов ($) и прайс работ (₽)</p>
+          <p>Работы-чипсы (₽) и прайс патронов ($)</p>
         </div>
       </div>
+      <section class="card price-card">
+        <div class="card-title">
+          🔧 Работы-чипсы
+          <button class="btn btn-primary btn-sm" style="margin-left:auto" type="button" data-add="work">+ Позиция</button>
+        </div>
+        <div class="rate-note" style="margin-top:-2px">
+          Эти работы появляются чипсами при добавлении заказа. Нажмите на чипс — название и сумма подставятся в заказ.
+        </div>
+        <div class="chips" id="work-chips-preview"></div>
+        <div class="search"><span>🔍</span><input type="search" id="search-works" placeholder="Поиск…" autocomplete="off"></div>
+        <div class="price-list" id="list-works"></div>
+      </section>
       <section class="card price-card">
         <div class="card-title">
           💵 Прайс патронов
@@ -36,14 +48,6 @@ export async function render(root, app) {
         </div>
         <div class="search"><span>🔍</span><input type="search" id="search-patrons" placeholder="Поиск…" autocomplete="off"></div>
         <div class="price-list" id="list-patrons"></div>
-      </section>
-      <section class="card price-card">
-        <div class="card-title">
-          🔧 Прайс работ
-          <button class="btn btn-primary btn-sm" style="margin-left:auto" type="button" data-add="work">+ Позиция</button>
-        </div>
-        <div class="search"><span>🔍</span><input type="search" id="search-works" placeholder="Поиск…" autocomplete="off"></div>
-        <div class="price-list" id="list-works"></div>
       </section>
     </div>
   `;
@@ -54,6 +58,16 @@ export async function render(root, app) {
     patron: { root: root.querySelector('#list-patrons'), items: app.state.patrons },
     work: { root: root.querySelector('#list-works'), items: app.state.works }
   };
+
+  const workChipsPreview = root.querySelector('#work-chips-preview');
+  workChipsPreview.innerHTML = app.state.works.length
+    ? app.state.works
+        .map(
+          (work) =>
+            `<span class="chip chip-static">${escHtml(work.name)} · ${money(work.price)}</span>`
+        )
+        .join('')
+    : '<span class="rate-note">Пока нет работ — добавьте первую, и она появится чипсом в заказе.</span>';
 
   function paint(type) {
     const entry = lists[type];
