@@ -189,8 +189,20 @@ function orderCard(order, archivedView) {
           <div class="order-auto">${escHtml(order.auto)}${escHtml(year)}</div>
         </div>
       </div>
+      <div class="order-works">
+        <div class="order-works-head"><span>Работы</span><b>${money(order.works_sum)}</b></div>
+        ${
+          order.works && order.works.length
+            ? `<ul class="order-works-list">${order.works
+                .map(
+                  (work) =>
+                    `<li><span>${escHtml(work.name)}</span><b>${money(work.cost)}</b></li>`
+                )
+                .join('')}</ul>`
+            : '<div class="order-works-empty">Работ нет</div>'
+        }
+      </div>
       <div class="order-sums">
-        <div class="order-sum"><span>Работы</span><b>${money(order.works_sum)}</b></div>
         <div class="order-sum"><span>Патроны</span><b>${money(order.items_rub)}</b><small>${escHtml(itemsNote)}</small></div>
         <div class="order-sum"><span>Доноры</span><b>${donor}</b></div>
         <div class="order-total"><span>Итого</span><b>${money(order.total)}</b></div>

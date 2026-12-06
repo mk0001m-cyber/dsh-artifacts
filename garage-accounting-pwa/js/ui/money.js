@@ -9,6 +9,25 @@ import {
 } from '../format.js';
 import { renderDashboard } from './dashboard.js';
 
+/** Работы заказа строками: сумма без ремней + расшифровка всех работ. */
+function worksCell(order) {
+  const works = Array.isArray(order.works) ? order.works : [];
+  const hasRemni = works.some((w) => String(w.name).trim().toLowerCase() === 'ремни');
+  const details = works.length
+    ? `<div class="works-detail">${works
+        .map((w) => {
+          const remni = String(w.name).trim().toLowerCase() === 'ремни';
+          return `<div class="works-detail-row${remni ? ' works-detail-remni' : ''}"${
+            remni ? ' title="Ремни учтены отдельно в доле"' : ''
+          }><span>${escHtml(w.name)}</span><b>${money(w.cost)}</b></div>`;
+        })
+        .join('')}</div>`
+    : '';
+  return `<div class="works-cell"><b>${money(order.workSum)}</b>${
+    hasRemni ? '<small>без ремней</small>' : ''
+  }${details}</div>`;
+}
+
 export async function render(root, app) {
   root.innerHTML = `
     <div class="view-head">
@@ -225,14 +244,14 @@ async function renderSalary(body, app) {
              .map(
                (o) =>
                  `<tr><td class="nowrap">${escHtml(o.date)}</td><td>${escHtml(o.auto)}</td>` +
-                 `<td class="num">${money(o.workSum)}</td>` +
+                 `<td class="num works-td">${worksCell(o)}</td>` +
                  `<td class="num">${o.donorSum ? money(o.donorSum) : '—'}</td>` +
                  `<td class="num">${money(o.total)}</td></tr>`
              )
              .join('')}</tbody>
            <tfoot><tr><td colspan="4">Сумма строк</td><td class="num">${money(d.ordersTotal)}</td></tr></tfoot>
          </table></div>
-         <div class="rate-note">🔩 Ремни ${money(d.remniRevenue)} учтены отдельно в доле и в таблицу не входят.</div>`
+         <div class="rate-note">🔩 Ремни ${money(d.remniRevenue)} показаны в расшифровке, но в сумму колонки «Работы» не входят — они учтены отдельно в доле.</div>`
       : '';
 
     const purchases = d.purchases.length
@@ -499,7 +518,7 @@ function receiptHtml(slip, createdAt) {
            .map(
              (o) =>
                `<tr><td class="nowrap">${escHtml(o.date)}</td><td>${escHtml(o.auto)}</td>` +
-               `<td class="num">${money(o.workSum)}</td>` +
+               `<td class="num works-td">${worksCell(o)}</td>` +
                `<td class="num">${o.donorSum ? money(o.donorSum) : '—'}</td>` +
                `<td class="num">${money(o.total)}</td></tr>`
            )
@@ -549,9 +568,14 @@ function receiptHtml(slip, createdAt) {
 }
 
 function buildReceiptText(slip) {
+  const orderLines = (slip.orders || []).map((o) => {
+    const works = (o.works || []).map((w) => `${w.name} — ${money(w.cost)}`).join(', ');
+    return `• ${o.date} ${o.auto}: ${works || 'работ нет'}`;
+  });
   return [
     `Квиток зарплаты: ${slip.period}`,
     `Заказов: ${slip.orderCount || 0}`,
+    ...orderLines,
     `Ремни: ${money(slip.remniRevenue)}`,
     `Закупка 100%: ${money(slip.purchaseFull)}`,
     `Доля с ремней: ${money(slip.shareJ)}`,
@@ -633,7 +657,7 @@ function standaloneHtml(slip) {
           .map(
             (o) =>
               `<tr><td>${escHtml(o.date)}</td><td>${escHtml(o.auto)}</td>` +
-              `<td class="num">${money(o.workSum)}</td>` +
+              `<td class="num works-td">${worksCell(o)}</td>` +
               `<td class="num">${o.donorSum ? money(o.donorSum) : '—'}</td>` +
               `<td class="num">${money(o.total)}</td></tr>`
           )
@@ -683,6 +707,13 @@ function standaloneHtml(slip) {
     .frow .d { font-size: 10px; color: #777; }
     .frow.sum, .frow.final { font-weight: 800; }
     .frow.final { background: #f0fdf7; margin: 4px -12px -10px; padding: 8px 12px; border-radius: 0 0 8px 8px; }
+    .works-td { min-width: 170px; vertical-align: top; }
+    .works-cell { display: flex; flex-direction: column; align-items: flex-end; gap: 1px; }
+    .works-cell > small { color: #777; font-size: 10px; font-weight: 400; }
+    .works-detail { width: 100%; margin-top: 3px; }
+    .works-detail-row { display: flex; justify-content: space-between; gap: 8px; font-size: 11px; color: #555; }
+    .works-detail-row b { color: #111; }
+    .works-detail-remni { color: #777; font-style: italic; }
     .muted { color: #666; font-size: 11px; }
     .footer { margin-top: 16px; padding-top: 8px; border-top: 1px solid #ddd; font-size: 10px; color: #777; }
   </style></head><body>

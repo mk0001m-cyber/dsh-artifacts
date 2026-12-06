@@ -456,6 +456,12 @@ async function listOrders(mode = 'active') {
     WHERE ${where}
     ORDER BY o.date DESC, o.id DESC
   `);
+  const workRows = await all('SELECT order_id, name, cost FROM order_works ORDER BY order_id, id');
+  const worksByOrder = new Map();
+  for (const work of workRows) {
+    if (!worksByOrder.has(work.order_id)) worksByOrder.set(work.order_id, []);
+    worksByOrder.get(work.order_id).push({ name: work.name, cost: round2(work.cost) });
+  }
   return rows.map((o) => {
     const works = round2(o.works_sum);
     const itemsRub = round2(o.items_rub);
@@ -470,6 +476,7 @@ async function listOrders(mode = 'active') {
       archived: Number(o.archived) || 0,
       photo_count: Number(o.photo_count) || 0,
       main_photo_id: o.main_photo_id == null ? null : Number(o.main_photo_id),
+      works: worksByOrder.get(o.id) || [],
       works_sum: works,
       items_rub: itemsRub,
       items_usd: round2(o.items_usd),
@@ -1078,7 +1085,10 @@ async function gatherSalary() {
   if (!end || end < start) end = start;
 
   const remniByOrder = new Map();
+  const worksByOrder = new Map();
   for (const work of workRows) {
+    if (!worksByOrder.has(work.order_id)) worksByOrder.set(work.order_id, []);
+    worksByOrder.get(work.order_id).push({ name: work.name, cost: round2(work.cost) });
     if (foldName(work.name) === 'ремни') {
       remniByOrder.set(work.order_id, (remniByOrder.get(work.order_id) || 0) + Number(work.cost));
     }
@@ -1095,6 +1105,7 @@ async function gatherSalary() {
       workSum,
       remniSum,
       donorSum,
+      works: worksByOrder.get(o.id) || [],
       total: round2(workSum + donorSum)
     };
   });

@@ -181,6 +181,7 @@ export function buildSlip(g, calc) {
       workSum: works,
       remniSum: round2(o.remniSum),
       donorSum: round2(o.donorSum),
+      works: (o.works || []).map((w) => ({ name: w.name, cost: round2(w.cost) })),
       total: round2(works + num(o.donorSum))
     };
   });
