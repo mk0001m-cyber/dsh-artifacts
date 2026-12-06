@@ -8,7 +8,7 @@ import * as moneyView from './ui/money.js';
 import * as pricesView from './ui/prices.js';
 import * as settingsView from './ui/settings.js';
 
-const APP_VERSION = '1.9.0 · этап 4';
+const APP_VERSION = '1.9.1 · этап 4';
 
 const views = {
   orders: ordersView,
@@ -300,8 +300,28 @@ function showFatal(error) {
   document.getElementById('fatal-message').textContent = errorText(error);
 }
 
-async function boot() {
-  const problem = preflight();
+function mondayISO(iso) {
+  const [y, m, d] = iso.split('-').map(Number);
+  const date = new Date(y, m - 1, d);
+  date.setDate(date.getDate() - ((date.getDay() + 6) % 7));
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(
+    date.getDate()
+  ).padStart(2, '0')}`;
+}
+
+function maybeWeeklyReminder() {
+  const today = todayISO();
+  const day = new Date(`${today}T12:00:00`).getDay();
+  if (day !== 4 && day !== 5) return;
+  if (app.state.settings.last_weekly_report === mondayISO(today)) return;
+  toast(
+    day === 5
+      ? 'Пятница: пора отправить отчёт начальству — Деньги → Отчёт'
+      : 'Завтра пятница: подготовьте отчёт начальству — Деньги → Отчёт'
+  );
+}
+
+async function boot() {  const problem = preflight();
   if (problem) throw new Error(problem);
 
   const initPromise = call('init');
@@ -319,6 +339,7 @@ async function boot() {
   await renderActive();
   requestPersist();
   maybeBackup();
+  maybeWeeklyReminder();
   if (wantQuick) {
     history.replaceState(null, '', '#orders');
     openOrderForm(app, null, { quick: true }).catch((e) => toast(errorText(e), 'error'));
