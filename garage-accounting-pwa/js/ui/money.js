@@ -128,7 +128,7 @@ async function showSegment(seg, body, app) {
 /* ------------------------------------------------------------------ */
 
 function bossReportText(report) {
-  const lines = [`Моя доля за ${dateRu(report.from)} — ${dateRu(report.to)}`, ''];
+  const lines = [`За период: ${dateRu(report.from)} — ${dateRu(report.to)}`, ''];
   for (const order of report.orders) {
     lines.push(`${dateRu(order.date)} · ${order.auto}${order.car_year ? `, ${order.car_year}` : ''}`);
     if (order.works.length) {
@@ -139,7 +139,7 @@ function bossReportText(report) {
     if (order.donor) lines.push(`• Доноры — ${money(order.donor)}`);
     lines.push(`Итого: ${money(order.total)}`, '');
   }
-  lines.push(`Всего моя доля: ${money(report.total)}`);
+  lines.push(`Итого: ${money(report.total)}`);
   return lines.join('\n');
 }
 
@@ -208,13 +208,13 @@ async function renderBossReport(body, app) {
 
       reportBox.innerHTML = `
         <div class="report-total">
-          <div><span>Моя доля за период</span><b>${money(report.total)}</b></div>
+          <div><span>За период</span><b>${money(report.total)}</b></div>
           <div class="report-breakdown">Работы 50% — ${money(report.worksShare)} · Доноры — ${money(report.donorTotal)}</div>
         </div>
         <div class="table-wrap"><table class="calc-table boss-table">
           <thead><tr><th>Дата</th><th>Авто</th><th class="num">Работы, 50%</th><th class="num">Доноры</th><th class="num">Итого</th></tr></thead>
           <tbody>${orderRows}</tbody>
-          <tfoot><tr><td colspan="4">Всего моя доля</td><td class="num">${money(report.total)}</td></tr></tfoot>
+          <tfoot><tr><td colspan="4">Итого:</td><td class="num">${money(report.total)}</td></tr></tfoot>
         </table></div>
         <div class="row" style="margin-top:10px;flex-wrap:wrap">
           <button class="btn btn-primary" id="boss-copy" type="button">Скопировать для мессенджера</button>

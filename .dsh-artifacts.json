@@ -6,8 +6,8 @@
       "title": "Гаражный учёт — PWA (этапы 1–4)",
       "kind": "html",
       "createdAt": "2026-12-05T16:16:33.175Z",
-      "updatedAt": "2026-12-06T18:37:43.731Z",
-      "rev": 23,
+      "updatedAt": "2026-12-06T18:56:23.794Z",
+      "rev": 24,
       "files": [
         "README.md",
         "css/styles.css",
@@ -45,7 +45,7 @@
         "vendor/wa-sqlite/src/sqlite-api.js",
         "vendor/wa-sqlite/src/sqlite-constants.js"
       ],
-      "description": "1.9.1 — напоминание об отчёте также при открытии приложения в четверг/пятницу."
+      "description": "1.9.2 — в отчёте заголовок «За период» и итоговая строка «Итого:»."
     }
   },
   "tombstones": [
