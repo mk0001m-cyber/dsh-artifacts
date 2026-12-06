@@ -8,7 +8,7 @@ import * as moneyView from './ui/money.js';
 import * as pricesView from './ui/prices.js';
 import * as settingsView from './ui/settings.js';
 
-const APP_VERSION = '1.3.2 · этап 4';
+const APP_VERSION = '1.3.3 · этап 4';
 
 const views = {
   orders: ordersView,
@@ -35,8 +35,14 @@ const app = {
 /*  Модальные окна                                                    */
 /* ------------------------------------------------------------------ */
 
+let modalEntry = false;
+let suppressPop = 0;
+let resolveModalClose = null;
+let activeModalClose = null;
+
 function openModal({ title, subtitle = '', body = '', actions = [], wide = false, onClose = null }) {
   const root = document.getElementById('modal-root');
+  const hadModal = !!root.querySelector('.modal-overlay');
   root.innerHTML = '';
   const overlay = document.createElement('div');
   overlay.className = 'modal-overlay';
@@ -72,12 +78,42 @@ function openModal({ title, subtitle = '', body = '', actions = [], wide = false
   root.appendChild(overlay);
   document.body.classList.add('modal-open');
 
-  function close() {
+  if (!hadModal && !modalEntry) {
+    history.pushState(
+      Object.assign({}, history.state, { tab: app.active, modal: true }),
+      '',
+      '#' + app.active
+    );
+    modalEntry = true;
+  }
+
+  function close(fromHistory = false) {
+    if (closed) return Promise.resolve();
+    closed = true;
     overlay.remove();
     document.body.classList.remove('modal-open');
     document.removeEventListener('keydown', onKey);
+    const shouldPop = modalEntry && !fromHistory;
+    modalEntry = false;
+    activeModalClose = null;
     if (onClose) onClose();
+    if (shouldPop) {
+      suppressPop += 1;
+      const done = new Promise((resolve) => {
+        resolveModalClose = resolve;
+      });
+      history.back();
+      return done;
+    }
+    if (resolveModalClose) {
+      resolveModalClose();
+      resolveModalClose = null;
+    }
+    return Promise.resolve();
   }
+
+  let closed = false;
+  activeModalClose = () => close(true);
 
   function onKey(e) {
     if (e.key === 'Escape') close();
@@ -86,7 +122,7 @@ function openModal({ title, subtitle = '', body = '', actions = [], wide = false
   overlay.addEventListener('click', (e) => {
     if (e.target === overlay) close();
   });
-  overlay.querySelector('.modal-close').addEventListener('click', close);
+  overlay.querySelector('.modal-close').addEventListener('click', () => close());
   document.addEventListener('keydown', onKey);
 
   requestAnimationFrame(() => {
@@ -204,12 +240,31 @@ async function renderActive() {
 }
 
 async function navigate(name) {
-  if (!views[name] || name === app.active) {
-    if (name === app.active) await renderActive();
+  if (!views[name]) return;
+  if (location.hash === '#' + name) {
+    await renderActive();
     return;
   }
+  location.hash = name;
+}
+
+async function renderFromHash() {
+  const name = (location.hash || '').slice(1);
+  if (!views[name]) {
+    if (name) history.replaceState(null, '', '#orders');
+    if (app.active === 'orders') {
+      await renderActive();
+      window.scrollTo({ top: 0, behavior: 'auto' });
+      return;
+    }
+    app.active = 'orders';
+    updateTabs();
+    await renderActive();
+    window.scrollTo({ top: 0, behavior: 'auto' });
+    return;
+  }
+  if (name === app.active) return;
   app.active = name;
-  history.replaceState(null, '', '#' + name);
   updateTabs();
   await renderActive();
   window.scrollTo({ top: 0, behavior: 'auto' });
@@ -276,6 +331,24 @@ document.addEventListener('DOMContentLoaded', () => {
   });
 
   document.getElementById('fatal-reload').addEventListener('click', () => location.reload());
+
+  window.addEventListener('hashchange', () => {
+    renderFromHash().catch((err) => toast(errorText(err), 'error'));
+  });
+
+  window.addEventListener('popstate', () => {
+    if (suppressPop > 0) {
+      suppressPop -= 1;
+      if (resolveModalClose) {
+        resolveModalClose();
+        resolveModalClose = null;
+      }
+      return;
+    }
+    if (activeModalClose) {
+      activeModalClose();
+    }
+  });
 
   boot().catch((e) => {
     console.error(e);

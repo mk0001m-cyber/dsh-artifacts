@@ -227,8 +227,8 @@ async function openPurchaseForm(app) {
         date: dateInput.value || todayISO(),
         positions
       });
-      if (modal) modal.close();
       await app.refresh();
+      if (modal) await modal.close();
       app.toast(`Добавлено позиций: ${result.count} · курс ${formatRate(result.rate)} ₽`);
     } catch (e) {
       if (saveBtn) {

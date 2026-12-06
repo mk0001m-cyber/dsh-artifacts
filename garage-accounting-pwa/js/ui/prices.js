@@ -174,8 +174,8 @@ function openPriceForm(app, type, item) {
       payload[cfg.field] = price;
       if (editing) payload.id = item.id;
       await call(cfg.method, payload);
-      if (modal) modal.close();
       await app.refresh();
+      if (modal) await modal.close();
       app.toast(editing ? 'Позиция обновлена' : 'Позиция добавлена');
     } catch (e) {
       if (saveBtn) {

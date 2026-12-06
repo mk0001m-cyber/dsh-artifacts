@@ -491,8 +491,8 @@ export async function openOrderForm(app, orderId = null, options = {}) {
       const result = editing
         ? await call('orders.update', Object.assign({ id: orderId }, payload))
         : await call('orders.create', payload);
-      if (modal) modal.close();
       await app.refresh();
+      if (modal) await modal.close();
       app.toast(editing ? 'Заказ обновлён' : 'Заказ добавлен');
       const messages = [...((result && result.warnings) || [])];
       if (salaryWarning) messages.push(salaryWarning);

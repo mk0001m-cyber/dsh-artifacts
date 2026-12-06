@@ -6,8 +6,8 @@
       "title": "Гаражный учёт — PWA (этапы 1–4)",
       "kind": "html",
       "createdAt": "2026-12-05T16:16:33.175Z",
-      "updatedAt": "2026-12-06T02:01:33.719Z",
-      "rev": 6,
+      "updatedAt": "2026-12-06T02:31:55.808Z",
+      "rev": 7,
       "files": [
         "README.md",
         "css/styles.css",
@@ -44,7 +44,7 @@
         "vendor/wa-sqlite/src/sqlite-api.js",
         "vendor/wa-sqlite/src/sqlite-constants.js"
       ],
-      "description": "Исправлена адаптивность кнопок на странице «Деньги»: компактные, в одну строку, с короткими подписями."
+      "description": "Исправлена Android-кнопка «Назад»: история вкладок и модальных окон вместо пустого экрана."
     }
   },
   "tombstones": [
