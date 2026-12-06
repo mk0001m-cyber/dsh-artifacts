@@ -9,7 +9,7 @@
 import SQLiteESMFactory from '../vendor/wa-sqlite/dist/wa-sqlite-async.js';
 import * as SQLite from '../vendor/wa-sqlite/src/sqlite-api.js';
 import { OPFSAnyContextVFS } from '../vendor/wa-sqlite/src/OPFSAnyContextVFS.js';
-import { SCHEMA_VERSION, DEFAULT_SETTINGS, DDL, DDL_V2, DDL_V3 } from './schema.js';
+import { SCHEMA_VERSION, DEFAULT_SETTINGS, DDL, DDL_V2, DDL_V3, DDL_V4 } from './schema.js';
 import { round2, num } from './money.js';
 import { foldName } from './names.js';
 import {
@@ -30,6 +30,8 @@ const DB_DIR = 'garage-accounting';
 const DB_FILE = 'garage.db';
 const DB_PATH = DB_DIR + '/' + DB_FILE;
 const VFS_NAME = 'garage-opfs';
+const MAX_PHOTO_BYTES = 2.5 * 1024 * 1024;
+const MAX_EXTRA_PHOTOS = 6;
 
 /* ------------------------------------------------------------------ */
 /*  Открытие БД                                                       */
@@ -128,6 +130,21 @@ async function migrate() {
     try {
       await run(DDL_V3);
       await run('PRAGMA user_version = 3');
+      await run('COMMIT');
+    } catch (e) {
+      try {
+        await run('ROLLBACK');
+      } catch (_) {
+        /* ignore */
+      }
+      throw e;
+    }
+  }
+  if (version < 4) {
+    await run('BEGIN');
+    try {
+      await run(DDL_V4);
+      await run('PRAGMA user_version = 4');
       await run('COMMIT');
     } catch (e) {
       try {
@@ -428,11 +445,13 @@ async function applyStockDelta(oldItems, newItems) {
 async function listOrders(mode = 'active') {
   const where = mode === 'all' ? '1 = 1' : mode === 'archived' ? 'o.archived = 1' : 'o.archived = 0';
   const rows = await all(`
-    SELECT o.id, o.date, o.auto, o.donor_sum, o.rate, o.archived, o.created_at,
+    SELECT o.id, o.date, o.auto, o.car_year, o.donor_sum, o.rate, o.archived, o.created_at,
       COALESCE((SELECT SUM(w.cost) FROM order_works w WHERE w.order_id = o.id), 0) AS works_sum,
       COALESCE((SELECT SUM(i.total_rub) FROM order_items i WHERE i.order_id = o.id), 0) AS items_rub,
       COALESCE((SELECT SUM(i.qty * i.price_usd) FROM order_items i WHERE i.order_id = o.id), 0) AS items_usd,
-      (SELECT COUNT(*) FROM order_items i WHERE i.order_id = o.id) AS items_count
+      (SELECT COUNT(*) FROM order_items i WHERE i.order_id = o.id) AS items_count,
+      (SELECT COUNT(*) FROM order_photos p WHERE p.order_id = o.id) AS photo_count,
+      (SELECT p.id FROM order_photos p WHERE p.order_id = o.id AND p.kind = 'main' ORDER BY p.id LIMIT 1) AS main_photo_id
     FROM orders o
     WHERE ${where}
     ORDER BY o.date DESC, o.id DESC
@@ -445,9 +464,12 @@ async function listOrders(mode = 'active') {
       id: o.id,
       date: o.date,
       auto: o.auto,
+      car_year: o.car_year == null ? null : Number(o.car_year),
       donor_sum: donor,
       rate: Number(o.rate),
       archived: Number(o.archived) || 0,
+      photo_count: Number(o.photo_count) || 0,
+      main_photo_id: o.main_photo_id == null ? null : Number(o.main_photo_id),
       works_sum: works,
       items_rub: itemsRub,
       items_usd: round2(o.items_usd),
@@ -465,7 +487,7 @@ async function getOrderItems(orderId) {
 
 async function getOrder(orderId) {
   const order = await one(
-    'SELECT id, date, auto, donor_sum, rate, created_at FROM orders WHERE id = ?',
+    'SELECT id, date, auto, car_year, donor_sum, rate, created_at FROM orders WHERE id = ?',
     [orderId]
   );
   if (!order) throw new Error('Заказ не найден');
@@ -476,10 +498,16 @@ async function getOrder(orderId) {
     'SELECT name, qty, price_usd, total_rub FROM order_items WHERE order_id = ? ORDER BY id',
     [orderId]
   );
+  const photos = await all(
+    `SELECT id, kind, mime, bytes, created_at FROM order_photos
+     WHERE order_id = ? ORDER BY CASE kind WHEN 'main' THEN 0 ELSE 1 END, id`,
+    [orderId]
+  );
   return {
     id: order.id,
     date: order.date,
     auto: order.auto,
+    car_year: order.car_year == null ? null : Number(order.car_year),
     donor_sum: Number(order.donor_sum),
     rate: Number(order.rate),
     created_at: order.created_at,
@@ -489,8 +517,67 @@ async function getOrder(orderId) {
       qty: Number(i.qty),
       price_usd: Number(i.price_usd),
       total_rub: Number(i.total_rub)
+    })),
+    photos: photos.map((p) => ({
+      id: p.id,
+      kind: p.kind,
+      mime: p.mime,
+      bytes: Number(p.bytes) || 0,
+      created_at: p.created_at
     }))
   };
+}
+
+async function getOrderPhoto(photoId) {
+  const row = await one(
+    'SELECT id, order_id, kind, mime, bytes, data FROM order_photos WHERE id = ?',
+    [Number(photoId)]
+  );
+  if (!row) throw new Error('Фото не найдено');
+  let data = row.data;
+  if (data instanceof ArrayBuffer) {
+    data = new Uint8Array(data);
+  } else if (!(data instanceof Uint8Array)) {
+    data = new Uint8Array(data || []);
+  }
+  return {
+    id: Number(row.id),
+    order_id: Number(row.order_id),
+    kind: row.kind,
+    mime: row.mime,
+    bytes: Number(row.bytes) || data.byteLength,
+    data: data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength)
+  };
+}
+
+async function addOrderPhotoToOrder(payload) {
+  const p = payload || {};
+  const orderId = Number(p.orderId);
+  const kind = p.kind === 'main' ? 'main' : 'extra';
+  const exists = await one('SELECT id FROM orders WHERE id = ?', [orderId]);
+  if (!exists) throw new Error('Заказ не найден');
+  return tx(async () => {
+    if (kind === 'extra') {
+      const count = Number(
+        await scalar("SELECT COUNT(*) FROM order_photos WHERE order_id = ? AND kind = 'extra'", [orderId])
+      );
+      if (count >= MAX_EXTRA_PHOTOS) {
+        throw new Error(`Можно добавить не больше ${MAX_EXTRA_PHOTOS} дополнительных фото`);
+      }
+    } else {
+      await run("DELETE FROM order_photos WHERE order_id = ? AND kind = 'main'", [orderId]);
+    }
+    await addOrderPhoto(orderId, kind, p);
+    const id = Number(await scalar('SELECT last_insert_rowid() AS id'));
+    return { id, orderId, kind };
+  });
+}
+
+async function removeOrderPhoto(photoId) {
+  const row = await one('SELECT id, order_id FROM order_photos WHERE id = ?', [Number(photoId)]);
+  if (!row) throw new Error('Фото не найдено');
+  await run('DELETE FROM order_photos WHERE id = ?', [row.id]);
+  return { id: row.id, orderId: row.order_id };
 }
 
 function normalizeOrderPayload(payload) {
@@ -498,6 +585,16 @@ function normalizeOrderPayload(payload) {
   const date = normalizeDay(p.date);
   const auto = String(p.auto == null ? '' : p.auto).trim();
   if (!auto) throw new Error('Укажите автомобиль');
+
+  let carYear = null;
+  const yearRaw = p.carYear != null ? p.carYear : p.car_year;
+  if (yearRaw != null && String(yearRaw).trim() !== '') {
+    const year = Number(yearRaw);
+    if (!Number.isInteger(year) || year < 1900 || year > new Date().getFullYear() + 1) {
+      throw new Error('Укажите корректный год выпуска');
+    }
+    carYear = year;
+  }
 
   const works = [];
   for (const raw of p.works || []) {
@@ -530,16 +627,60 @@ function normalizeOrderPayload(payload) {
   }
   donorSum = round2(donorSum);
 
-  return { date, auto, works, items, donorSum };
+  return {
+    date,
+    auto,
+    carYear,
+    works,
+    items,
+    donorSum,
+    mainPhoto: p.mainPhoto || null,
+    extraPhotos: Array.isArray(p.extraPhotos) ? p.extraPhotos : []
+  };
+}
+
+function normalizePhoto(photo) {
+  if (!photo) throw new Error('Пустое фото');
+  let bytes = photo.data != null ? photo.data : photo;
+  if (bytes instanceof ArrayBuffer) bytes = new Uint8Array(bytes);
+  if (!(bytes instanceof Uint8Array) || !bytes.byteLength) {
+    throw new Error('Некорректный файл фото');
+  }
+  if (bytes.byteLength > MAX_PHOTO_BYTES) {
+    throw new Error('Фото слишком большое — выберите файл меньше 2,5 МБ');
+  }
+  const mime = String(photo.mime || 'image/jpeg').toLowerCase();
+  if (!/^image\/(jpeg|png|webp)$/.test(mime)) {
+    throw new Error('Поддерживаются только JPEG, PNG и WebP');
+  }
+  return { bytes, mime };
+}
+
+async function addOrderPhoto(orderId, kind, photo) {
+  const { bytes, mime } = normalizePhoto(photo);
+  await run(
+    'INSERT INTO order_photos(order_id, kind, mime, bytes, data) VALUES(?, ?, ?, ?, ?)',
+    [orderId, kind, mime, bytes.byteLength, bytes]
+  );
+}
+
+async function saveOrderPhotos(orderId, p) {
+  if (p.mainPhoto) {
+    await run("DELETE FROM order_photos WHERE order_id = ? AND kind = 'main'", [orderId]);
+    await addOrderPhoto(orderId, 'main', p.mainPhoto);
+  }
+  const extras = Array.isArray(p.extraPhotos) ? p.extraPhotos.slice(0, MAX_EXTRA_PHOTOS) : [];
+  for (const photo of extras) await addOrderPhoto(orderId, 'extra', photo);
 }
 
 async function createOrder(payload) {
   const p = normalizeOrderPayload(payload);
   return tx(async () => {
     const rate = await getRateForDate(p.date);
-    await run('INSERT INTO orders(date, auto, donor_sum, rate) VALUES(?, ?, ?, ?)', [
+    await run('INSERT INTO orders(date, auto, car_year, donor_sum, rate) VALUES(?, ?, ?, ?, ?)', [
       p.date,
       p.auto,
+      p.carYear,
       p.donorSum,
       rate
     ]);
@@ -558,6 +699,7 @@ async function createOrder(payload) {
         [id, item.name, item.qty, item.price_usd, totalRub]
       );
     }
+    await saveOrderPhotos(id, p);
     const warnings = await applyStockDelta([], p.items);
     return { id, rate, warnings };
   });
@@ -570,9 +712,10 @@ async function updateOrder(orderId, payload) {
   return tx(async () => {
     const oldItems = await getOrderItems(orderId);
     const rate = await getRateForDate(p.date);
-    await run('UPDATE orders SET date = ?, auto = ?, donor_sum = ?, rate = ? WHERE id = ?', [
+    await run('UPDATE orders SET date = ?, auto = ?, car_year = ?, donor_sum = ?, rate = ? WHERE id = ?', [
       p.date,
       p.auto,
+      p.carYear,
       p.donorSum,
       rate,
       orderId
@@ -1641,6 +1784,9 @@ const handlers = {
   'orders.create': (p) => createOrder(p),
   'orders.update': (p) => updateOrder(Number(p && p.id), p),
   'orders.remove': (p) => deleteOrder(Number(p && p.id)),
+  'order_photos.get': (p) => getOrderPhoto(p && p.id),
+  'order_photos.add': (p) => addOrderPhotoToOrder(p),
+  'order_photos.remove': (p) => removeOrderPhoto(p && p.id),
 
   'stock.list': () => listStock(),
   'stock.adjust': (p) => adjustStock(p),

@@ -10,6 +10,7 @@ import {
   errorText
 } from '../format.js';
 import { carBrands, modelsFor, splitAuto, composeAuto } from '../car-models.js';
+import { compressImage, MAX_EXTRA_PHOTOS } from '../photos.js';
 
 /**
  * Форма заказа (создание и редактирование).
@@ -53,6 +54,7 @@ export async function openOrderForm(app, orderId = null, options = {}) {
   let rateSeq = 0;
 
   const initialAuto = source ? splitAuto(source.auto, brands) : { brand: draft?.brand || '', model: draft?.model || '' };
+  const initialYear = source && source.car_year ? String(source.car_year) : draft?.carYear || '';
 
   const wrapper = document.createElement('div');
   wrapper.className = 'order-form';
@@ -71,9 +73,14 @@ export async function openOrderForm(app, orderId = null, options = {}) {
 
     <div class="card form-section">
       <div class="card-title">Дата и автомобиль</div>
-      <label class="field"><span>Дата</span><input id="of-date" type="date" value="${escAttr(
-        editing ? order.date : template ? todayISO() : draft?.date || todayISO()
-      )}"></label>
+      <div class="grid-2">
+        <label class="field"><span>Дата</span><input id="of-date" type="date" value="${escAttr(
+          editing ? order.date : template ? todayISO() : draft?.date || todayISO()
+        )}"></label>
+        <label class="field"><span>Год выпуска</span><input id="of-year" type="number" min="1900" max="${
+          new Date().getFullYear() + 1
+        }" step="1" inputmode="numeric" placeholder="например, 2012" value="${escAttr(initialYear)}"></label>
+      </div>
       <div class="grid-2" style="margin-top:10px">
         <label class="field"><span>Марка</span><input id="of-brand" list="of-brand-list" autocomplete="off" placeholder="Марка" value="${escAttr(
           initialAuto.brand
@@ -85,6 +92,22 @@ export async function openOrderForm(app, orderId = null, options = {}) {
       <datalist id="of-brand-list"></datalist>
       <datalist id="of-model-list"></datalist>
     </div>
+
+    ${
+      editing
+        ? ''
+        : `<div class="card form-section">
+      <div class="card-title">Фото автомобиля</div>
+      <input id="of-main-photo" type="file" accept="image/*" class="hidden">
+      <label class="btn btn-ghost btn-block" for="of-main-photo">📷 Главное фото</label>
+      <div id="of-main-preview" class="photo-preview"></div>
+      <div class="card-title" style="margin-top:14px">Дополнительные фото</div>
+      <input id="of-extra-photos" type="file" accept="image/*" multiple class="hidden">
+      <label class="btn btn-ghost btn-block" for="of-extra-photos">📷 Добавить фото (до ${MAX_EXTRA_PHOTOS})</label>
+      <div id="of-extra-preview" class="photo-preview"></div>
+      <div class="rate-note">Фото сжимаются до 1400 px и сохраняются в базе. Если закрыть форму без сохранения, выбранные фото не сохранятся.</div>
+    </div>`
+    }
 
     <div class="card form-section">
       <div class="card-title">Работы</div>
@@ -121,6 +144,121 @@ export async function openOrderForm(app, orderId = null, options = {}) {
   const patronDatalist = wrapper.querySelector('#of-patron-list');
   const donorOn = wrapper.querySelector('#of-donor-on');
   const donorSum = wrapper.querySelector('#of-donor-sum');
+  const yearInput = wrapper.querySelector('#of-year');
+  const mainPhotoInput = wrapper.querySelector('#of-main-photo');
+  const extraPhotosInput = wrapper.querySelector('#of-extra-photos');
+  const mainPreview = wrapper.querySelector('#of-main-preview');
+  const extraPreview = wrapper.querySelector('#of-extra-preview');
+
+  let mainPhotoBlob = null;
+  const extraPhotoBlobs = [];
+  let photoUrls = [];
+  let mainPhotoBusy = false;
+  let extraPhotosBusy = false;
+
+  function clearPhotoUrls() {
+    for (const url of photoUrls) URL.revokeObjectURL(url);
+    photoUrls = [];
+  }
+
+  function thumb(blob, alt, removeAttr) {
+    const url = URL.createObjectURL(blob);
+    photoUrls.push(url);
+    const box = document.createElement('div');
+    box.className = 'photo-thumb';
+    const img = document.createElement('img');
+    img.src = url;
+    img.alt = alt;
+    const remove = document.createElement('button');
+    remove.type = 'button';
+    remove.className = 'photo-remove';
+    remove.setAttribute(removeAttr, '');
+    remove.setAttribute('aria-label', 'Удалить фото');
+    remove.textContent = '✕';
+    box.append(img, remove);
+    return box;
+  }
+
+  function renderPhotos() {
+    clearPhotoUrls();
+    if (mainPreview) {
+      mainPreview.innerHTML = '';
+      if (mainPhotoBlob) mainPreview.appendChild(thumb(mainPhotoBlob, 'Главное фото', 'data-remove-main'));
+    }
+    if (extraPreview) {
+      extraPreview.innerHTML = '';
+      extraPhotoBlobs.forEach((blob, index) => {
+        const box = thumb(blob, `Дополнительное фото ${index + 1}`, 'data-remove-extra');
+        box.dataset.index = String(index);
+        extraPreview.appendChild(box);
+      });
+    }
+  }
+
+  if (mainPreview) {
+    mainPreview.addEventListener('click', (event) => {
+      if (!event.target.closest('[data-remove-main]')) return;
+      mainPhotoBlob = null;
+      renderPhotos();
+    });
+  }
+  if (extraPreview) {
+    extraPreview.addEventListener('click', (event) => {
+      const btn = event.target.closest('[data-remove-extra]');
+      if (!btn) return;
+      const index = Number(btn.closest('.photo-thumb').dataset.index);
+      extraPhotoBlobs.splice(index, 1);
+      renderPhotos();
+    });
+  }
+
+  if (mainPhotoInput) {
+    mainPhotoInput.addEventListener('change', async () => {
+      if (mainPhotoBusy) return;
+      const file = mainPhotoInput.files && mainPhotoInput.files[0];
+      if (!file) return;
+      mainPhotoBusy = true;
+      mainPhotoInput.disabled = true;
+      try {
+        mainPhotoBlob = await compressImage(file);
+        renderPhotos();
+      } catch (e) {
+        app.toast(errorText(e), 'error');
+      } finally {
+        mainPhotoBusy = false;
+        mainPhotoInput.disabled = false;
+        mainPhotoInput.value = '';
+      }
+    });
+  }
+
+  if (extraPhotosInput) {
+    extraPhotosInput.addEventListener('change', async () => {
+      if (extraPhotosBusy) return;
+      const files = [...(extraPhotosInput.files || [])];
+      if (!files.length) return;
+      extraPhotosBusy = true;
+      extraPhotosInput.disabled = true;
+      let skipped = 0;
+      try {
+        for (const file of files) {
+          if (extraPhotoBlobs.length >= MAX_EXTRA_PHOTOS) {
+            skipped += 1;
+            continue;
+          }
+          extraPhotoBlobs.push(await compressImage(file));
+        }
+        renderPhotos();
+        if (skipped) app.toast(`Можно добавить не больше ${MAX_EXTRA_PHOTOS} дополнительных фото`, 'error');
+      } catch (e) {
+        app.toast(errorText(e), 'error');
+      } finally {
+        extraPhotosBusy = false;
+        extraPhotosInput.disabled = false;
+        extraPhotosInput.value = '';
+      }
+    });
+  }
 
   brandDatalist.innerHTML = brands
     .map((b) => `<option value="${escAttr(b)}"></option>`)
@@ -439,6 +577,7 @@ export async function openOrderForm(app, orderId = null, options = {}) {
       date: dateInput.value,
       brand: brandInput.value,
       model: modelInput.value,
+      carYear: yearInput.value,
       works: [...workRows.querySelectorAll('.work-row')].map((row) => ({
         name: row.querySelector('.work-name').value,
         cost: row.querySelector('.work-cost').value
@@ -508,6 +647,7 @@ export async function openOrderForm(app, orderId = null, options = {}) {
     const payload = {
       date: dateInput.value || todayISO(),
       auto,
+      carYear: yearInput.value ? Number(yearInput.value) : null,
       works,
       items,
       donorSum: donorValue
@@ -534,9 +674,23 @@ export async function openOrderForm(app, orderId = null, options = {}) {
       saveBtn.textContent = 'Сохранение…';
     }
     try {
+      let transfer = [];
+      if (!editing) {
+        const mainBuffer = mainPhotoBlob ? await mainPhotoBlob.arrayBuffer() : null;
+        const extraBuffers = [];
+        for (const blob of extraPhotoBlobs) extraBuffers.push(await blob.arrayBuffer());
+        payload.mainPhoto = mainBuffer
+          ? { data: mainBuffer, mime: mainPhotoBlob.type || 'image/jpeg' }
+          : null;
+        payload.extraPhotos = extraBuffers.map((data, index) => ({
+          data,
+          mime: extraPhotoBlobs[index].type || 'image/jpeg'
+        }));
+        transfer = [mainBuffer, ...extraBuffers].filter(Boolean);
+      }
       const result = editing
         ? await call('orders.update', Object.assign({ id: orderId }, payload))
-        : await call('orders.create', payload);
+        : await call('orders.create', payload, transfer);
       if (!editing) clearDraft();
       await app.refresh();
       if (modal) await modal.close();
@@ -597,6 +751,7 @@ export async function openOrderForm(app, orderId = null, options = {}) {
           : 'Патроны спишутся со склада по средней цене',
     body: wrapper,
     wide: true,
+    onClose: clearPhotoUrls,
     actions
   });
 

@@ -6,8 +6,8 @@
       "title": "Гаражный учёт — PWA (этапы 1–4)",
       "kind": "html",
       "createdAt": "2026-12-05T16:16:33.175Z",
-      "updatedAt": "2026-12-06T13:56:53.182Z",
-      "rev": 15,
+      "updatedAt": "2026-12-06T14:26:33.872Z",
+      "rev": 16,
       "files": [
         "README.md",
         "css/styles.css",
@@ -21,6 +21,7 @@
         "js/main.js",
         "js/money.js",
         "js/names.js",
+        "js/photos.js",
         "js/salary.js",
         "js/schema.js",
         "js/stats.js",
@@ -44,7 +45,7 @@
         "vendor/wa-sqlite/src/sqlite-api.js",
         "vendor/wa-sqlite/src/sqlite-constants.js"
       ],
-      "description": "1.6.1 — курс USD задаётся только в закупках; из настроек и формы заказа поле курса удалено."
+      "description": "1.7.0 — фото автомобиля (главное + до 6 дополнительных) и год выпуска; схема v4, фото в SQLite и бэкапах."
     }
   },
   "tombstones": [

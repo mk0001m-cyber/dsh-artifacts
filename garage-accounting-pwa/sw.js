@@ -1,7 +1,7 @@
 /* Service worker: cache-first + stale-while-revalidate.
    База в OPFS сюда не попадает — она и так хранится браузером. */
 
-const CACHE = 'garage-accounting-v16';
+const CACHE = 'garage-accounting-v17';
 const ASSETS = [
   './index.html',
   './manifest.json',
@@ -14,6 +14,7 @@ const ASSETS = [
   './js/names.js',
   './js/salary.js',
   './js/stats.js',
+  './js/photos.js',
   './js/format.js',
   './js/car-models.js',
   './js/ui/orders.js',

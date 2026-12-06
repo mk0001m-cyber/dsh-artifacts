@@ -1,6 +1,7 @@
 import { call } from '../db.js';
 import { escHtml, errorText, money, usd, dateRu, plural } from '../format.js';
 import { monthLabel, parseDay } from '../salary.js';
+import { compressImage, MAX_EXTRA_PHOTOS } from '../photos.js';
 import { openOrderForm } from './order-form.js';
 
 export async function render(root, app) {
@@ -143,10 +144,14 @@ export async function render(root, app) {
     if (!btn) return;
     const card = btn.closest('[data-id]');
     if (!card) return;
-    if (mode === 'archive') return;
     const id = Number(card.dataset.id);
-    const order = activeOrders.find((o) => o.id === id);
+    const order = current().find((o) => o.id === id);
     if (!order) return;
+    if (btn.dataset.action === 'photos') {
+      openPhotos(app, order);
+      return;
+    }
+    if (mode === 'archive') return;
     if (btn.dataset.action === 'edit') {
       openForm(app, order);
     } else if (btn.dataset.action === 'delete') {
@@ -171,12 +176,17 @@ function orderCard(order, archivedView) {
   const itemsNote = order.items_count
     ? `${usd(order.items_usd)} · ${order.items_count} поз.`
     : 'нет патронов';
+  const year = order.car_year ? ` · ${order.car_year}` : '';
+  const photoCount = Number(order.photo_count) || 0;
+  const photoButton = `<button class="btn btn-ghost btn-sm" type="button" data-action="photos">📷 ${
+    photoCount || 'Фото'
+  }</button>`;
   return `
     <article class="order-card${archivedView ? ' archived' : ''}" data-id="${order.id}">
       <div class="order-top">
         <div>
           <div class="order-date">${escHtml(dateRu(order.date))}${archivedView ? ' · архив' : ''}</div>
-          <div class="order-auto">${escHtml(order.auto)}</div>
+          <div class="order-auto">${escHtml(order.auto)}${escHtml(year)}</div>
         </div>
       </div>
       <div class="order-sums">
@@ -187,14 +197,149 @@ function orderCard(order, archivedView) {
       </div>
       ${
         archivedView
-          ? '<div class="order-archive-note">Только просмотр · вернуть месяц можно в настройках</div>'
+          ? `<div class="order-archive-note">Только просмотр${photoCount ? ` · фото: ${photoCount}` : ''} · вернуть месяц можно в настройках</div>
+             ${photoCount ? `<div class="order-actions">${photoButton}</div>` : ''}`
           : `<div class="order-actions">
+              ${photoButton}
               <button class="btn btn-ghost btn-sm" type="button" data-action="repeat">Повторить</button>
               <button class="btn btn-ghost btn-sm" type="button" data-action="edit">Изменить</button>
               <button class="btn btn-danger btn-sm" type="button" data-action="delete">Удалить</button>
             </div>`
       }
     </article>`;
+}
+
+async function openPhotos(app, order) {
+  try {
+    const body = document.createElement('div');
+    const gallery = document.createElement('div');
+    gallery.className = 'photo-gallery';
+    body.appendChild(gallery);
+
+    let urls = [];
+    let loadSeq = 0;
+    let uploading = false;
+    function clearUrls() {
+      for (const url of urls) URL.revokeObjectURL(url);
+      urls = [];
+    }
+
+    async function loadGallery() {
+      const seq = ++loadSeq;
+      const full = await call('orders.get', { id: order.id });
+      if (seq !== loadSeq) return full;
+      clearUrls();
+      gallery.innerHTML = '';
+      if (!full.photos.length) {
+        gallery.innerHTML = '<div class="empty">Фото пока нет</div>';
+      }
+      for (const photo of full.photos) {
+        const data = await call('order_photos.get', { id: photo.id });
+        if (seq !== loadSeq) return full;
+        const blob = new Blob([data.data], { type: data.mime || 'image/jpeg' });
+        const url = URL.createObjectURL(blob);
+        urls.push(url);
+        const fig = document.createElement('figure');
+        const img = document.createElement('img');
+        img.src = url;
+        img.alt = photo.kind === 'main' ? 'Главное фото' : 'Дополнительное фото';
+        img.loading = 'lazy';
+        const cap = document.createElement('div');
+        cap.className = 'photo-caption';
+        cap.textContent =
+          photo.kind === 'main'
+            ? 'Главное фото автомобиля'
+            : `Дополнительное фото · ${Math.round((Number(photo.bytes) || 0) / 1024)} КБ`;
+        fig.append(img, cap);
+        if (!order.archived) {
+          const del = document.createElement('button');
+          del.type = 'button';
+          del.className = 'btn btn-ghost btn-sm';
+          del.dataset.removePhoto = String(photo.id);
+          del.textContent = 'Удалить фото';
+          fig.appendChild(del);
+        }
+        gallery.appendChild(fig);
+      }
+      return full;
+    }
+
+    if (!order.archived) {
+      const controls = document.createElement('div');
+      controls.className = 'card form-section';
+      controls.innerHTML = `
+        <div class="card-title">Добавить фото</div>
+        <input id="photo-main-input" type="file" accept="image/*" class="hidden">
+        <label class="btn btn-ghost btn-block" for="photo-main-input">📷 Заменить главное фото</label>
+        <input id="photo-extra-input" type="file" accept="image/*" multiple class="hidden">
+        <label class="btn btn-ghost btn-block" for="photo-extra-input">📷 Добавить дополнительное (до ${MAX_EXTRA_PHOTOS})</label>
+        <div class="rate-note">Фото сжимаются до 1400 px и сохраняются в базе.</div>`;
+      body.appendChild(controls);
+
+      async function upload(input, kind) {
+        if (uploading) return;
+        const files = [...(input.files || [])];
+        if (!files.length) return;
+        uploading = true;
+        input.disabled = true;
+        try {
+          for (const file of kind === 'main' ? files.slice(0, 1) : files) {
+            const blob = await compressImage(file);
+            const buffer = await blob.arrayBuffer();
+            await call(
+              'order_photos.add',
+              { orderId: order.id, kind, data: buffer, mime: blob.type || 'image/jpeg' },
+              [buffer]
+            );
+          }
+          await app.refresh();
+          await loadGallery();
+        } catch (e) {
+          app.toast(errorText(e), 'error');
+        } finally {
+          uploading = false;
+          input.disabled = false;
+          input.value = '';
+        }
+      }
+
+      controls.querySelector('#photo-main-input').addEventListener('change', (e) => {
+        upload(e.currentTarget, 'main');
+      });
+      controls.querySelector('#photo-extra-input').addEventListener('change', (e) => {
+        upload(e.currentTarget, 'extra');
+      });
+
+      gallery.addEventListener('click', async (e) => {
+        const del = e.target.closest('[data-remove-photo]');
+        if (!del) return;
+        del.disabled = true;
+        try {
+          await call('order_photos.remove', { id: Number(del.dataset.removePhoto) });
+          await app.refresh();
+          await loadGallery();
+        } catch (err) {
+          del.disabled = false;
+          app.toast(errorText(err), 'error');
+        }
+      });
+    }
+
+    let modal = null;
+    modal = app.modal({
+      title: 'Фото автомобиля',
+      subtitle: `${order.auto}${order.car_year ? ` · ${order.car_year}` : ''} · ${dateRu(order.date)}`,
+      body,
+      wide: true,
+      actions: [
+        { label: 'Закрыть', className: 'btn-primary', onClick: () => modal && modal.close() }
+      ],
+      onClose: clearUrls
+    });
+    await loadGallery();
+  } catch (e) {
+    app.toast(errorText(e), 'error');
+  }
 }
 
 async function openForm(app, order) {

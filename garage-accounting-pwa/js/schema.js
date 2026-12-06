@@ -5,7 +5,7 @@
  * (см. db-worker.js), иначе ON DELETE CASCADE не сработает.
  */
 
-export const SCHEMA_VERSION = 3;
+export const SCHEMA_VERSION = 4;
 
 export const DEFAULT_SETTINGS = {
   rent_per_month: '4000',
@@ -158,4 +158,24 @@ CREATE TABLE IF NOT EXISTS stock_adjustments (
 
 CREATE INDEX IF NOT EXISTS ix_stock_adjustments_name ON stock_adjustments(name);
 CREATE INDEX IF NOT EXISTS ix_stock_adjustments_date ON stock_adjustments(date);
+`;
+
+/**
+ * Миграция v3 → v4: год выпуска автомобиля и фотографии заказа.
+ * Фото хранятся BLOB в SQLite, поэтому попадают в garage.db и авто-копии.
+ */
+export const DDL_V4 = `
+ALTER TABLE orders ADD COLUMN car_year INTEGER;
+
+CREATE TABLE IF NOT EXISTS order_photos (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  order_id INTEGER NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL DEFAULT 'extra' CHECK (kind IN ('main', 'extra')),
+  mime TEXT NOT NULL DEFAULT 'image/jpeg',
+  bytes INTEGER NOT NULL DEFAULT 0,
+  data BLOB NOT NULL,
+  created_at TEXT DEFAULT (datetime('now'))
+);
+
+CREATE INDEX IF NOT EXISTS ix_order_photos_order ON order_photos(order_id);
 `;

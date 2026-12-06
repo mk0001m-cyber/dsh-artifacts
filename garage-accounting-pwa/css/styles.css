@@ -388,6 +388,44 @@ label.field > span { font-size: 11px; font-weight: 700; color: var(--muted); tex
 .orders-filters .search { flex: 1 1 200px; margin: 0; }
 .orders-filters select { flex: 0 0 160px; width: auto; }
 
+.photo-preview { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.photo-preview:empty { display: none; }
+.photo-thumb {
+  position: relative;
+  width: 92px;
+  height: 92px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  overflow: hidden;
+  background: var(--surface-2);
+}
+.photo-thumb img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.photo-remove {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 26px;
+  height: 26px;
+  border: 0;
+  border-radius: 8px;
+  background: rgba(0, 0, 0, 0.68);
+  color: #fff;
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+}
+.photo-gallery { display: flex; flex-direction: column; gap: 14px; }
+.photo-gallery figure { margin: 0; }
+.photo-gallery img {
+  display: block;
+  width: 100%;
+  max-height: 62vh;
+  object-fit: contain;
+  border-radius: 12px;
+  background: #0c0f14;
+}
+.photo-caption { margin-top: 4px; color: var(--muted); font-size: 12px; }
+
 /* ===== Формы ===== */
 
 .form-section { margin-bottom: 12px; }

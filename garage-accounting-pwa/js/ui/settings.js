@@ -99,8 +99,8 @@ export async function render(root, app) {
         <div class="data-note" style="margin-top:0">
           <b>Гаражный учёт · этап 4</b><br>
           Заказы, склад, закупки, справочники, курс USD в закупках, зарплата, квитки, дашборд, ABC-анализ,
-          архив месяцев и быстрый мобильный ввод заказа. Квиток можно распечатать, скачать HTML-файлом
-          или отправить текстом.<br><br>
+          архив месяцев, фото автомобиля, год выпуска и быстрый мобильный ввод заказа. Квиток можно распечатать,
+          скачать HTML-файлом или отправить текстом.<br><br>
           Технологии: SQLite (wa-sqlite, asyncify) в Web Worker, файл базы в OPFS, vanilla JS без фреймворков.
           Версия ${escHtml(app.version)}.<br><br>
           <b>Android:</b> для установки PWA лучше использовать Chrome. В Firefox установленное приложение
@@ -440,10 +440,11 @@ export async function render(root, app) {
       const orders = await call('orders.export');
       downloadCsv(
         `zakazy-${todayISO()}.csv`,
-        ['Дата', 'Автомобиль', 'Работы, ₽', 'Патроны, ₽', 'Доноры, ₽', 'Итого, ₽', 'Архив'],
+        ['Дата', 'Автомобиль', 'Год', 'Работы, ₽', 'Патроны, ₽', 'Доноры, ₽', 'Итого, ₽', 'Архив'],
         orders.map((o) => [
           o.date,
           o.auto,
+          o.car_year || '',
           csvNum(o.works_sum),
           csvNum(o.items_rub),
           csvNum(o.donor_sum),
