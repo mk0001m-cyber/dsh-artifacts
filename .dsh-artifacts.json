@@ -6,8 +6,8 @@
       "title": "Гаражный учёт — PWA (этапы 1–4)",
       "kind": "html",
       "createdAt": "2026-12-05T16:16:33.175Z",
-      "updatedAt": "2026-12-06T19:58:05.923Z",
-      "rev": 28,
+      "updatedAt": "2026-12-07T17:34:52.906Z",
+      "rev": 29,
       "files": [
         "README.md",
         "css/styles.css",
@@ -17,6 +17,7 @@
         "js/car-models.js",
         "js/db-worker.js",
         "js/db.js",
+        "js/drive.js",
         "js/format.js",
         "js/main.js",
         "js/money.js",
@@ -45,7 +46,7 @@
         "vendor/wa-sqlite/src/sqlite-api.js",
         "vendor/wa-sqlite/src/sqlite-constants.js"
       ],
-      "description": "1.11.2 — в отчёте аренда подписана месяцем: «Аренда за декабрь 2026»."
+      "description": "1.12.0 — синхронизация garage.db через Google Drive: OAuth Client ID, загрузка/скачивание, авто-загрузка."
     }
   },
   "tombstones": [

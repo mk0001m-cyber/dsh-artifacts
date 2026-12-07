@@ -1,6 +1,7 @@
 import { call } from './db.js';
 import { escHtml, errorText, todayISO } from './format.js';
 import { openOrderForm } from './ui/order-form.js';
+import { markDriveDirty, scheduleDrivePush, autoDriveSync } from './drive.js';
 import * as ordersView from './ui/orders.js';
 import * as stockView from './ui/stock.js';
 import * as purchasesView from './ui/purchases.js';
@@ -8,7 +9,7 @@ import * as moneyView from './ui/money.js';
 import * as pricesView from './ui/prices.js';
 import * as settingsView from './ui/settings.js';
 
-const APP_VERSION = '1.11.2 · этап 4';
+const APP_VERSION = '1.12.0 · этап 4';
 
 const views = {
   orders: ordersView,
@@ -273,6 +274,10 @@ async function renderFromHash() {
 async function refresh() {
   app.state = await call('init');
   await renderActive();
+  if (appReady) {
+    markDriveDirty();
+    scheduleDrivePush();
+  }
 }
 
 /* ------------------------------------------------------------------ */
@@ -321,6 +326,8 @@ function maybeWeeklyReminder() {
   );
 }
 
+let appReady = false;
+
 async function boot() {  const problem = preflight();
   if (problem) throw new Error(problem);
 
@@ -340,6 +347,14 @@ async function boot() {  const problem = preflight();
   requestPersist();
   maybeBackup();
   maybeWeeklyReminder();
+  appReady = true;
+  autoDriveSync()
+    .then((result) => {
+      if (result && result.reload) location.reload();
+    })
+    .catch(() => {
+      /* без сети или токена — локальная работа продолжается */
+    });
   if (wantQuick) {
     history.replaceState(null, '', '#orders');
     openOrderForm(app, null, { quick: true }).catch((e) => toast(errorText(e), 'error'));

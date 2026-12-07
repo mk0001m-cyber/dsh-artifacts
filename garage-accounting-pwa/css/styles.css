@@ -678,6 +678,10 @@ label.field > span { font-size: 11px; font-weight: 700; color: var(--muted); tex
 .report-line-total { padding-top: 9px; margin-top: 3px; border-top: 1px solid var(--border-strong); font-size: 15px; }
 .report-line-total span { color: var(--text); font-weight: 800; text-transform: uppercase; letter-spacing: 0.4px; font-size: 11px; }
 .report-line-total b { font-size: 20px; }
+.drive-help { margin-top: 10px; }
+.drive-help summary { cursor: pointer; color: var(--muted); font-size: 12px; font-weight: 700; }
+.drive-help[open] summary { margin-bottom: 6px; }
+.drive-help code { font-size: 11px; }
 
 .kpi-row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 10px 0; }
 .kpi {

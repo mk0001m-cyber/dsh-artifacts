@@ -1,11 +1,23 @@
 import { call } from '../db.js';
-import { escHtml, money, dateRu, num, plural, todayISO, errorText } from '../format.js';
+import { escHtml, money, dateRu, dateTimeRu, num, plural, todayISO, errorText } from '../format.js';
+import {
+  connectDrive,
+  disconnectDrive,
+  getDriveConfig,
+  saveDriveConfig,
+  getDriveStatus,
+  pushDrive,
+  pullDrive,
+  findDriveFile,
+  autoDriveSync
+} from '../drive.js';
 
 export async function render(root, app) {
   const settings = app.state.settings;
   const rent = num(settings.rent_per_month, 4000);
   const carryFlag = String(settings.carry_uncovered_purchase || '0') === '1';
   const carryValue = num(settings.purchase_carry, 0);
+  const drive = getDriveConfig();
 
   root.innerHTML = `
     <div class="view-head">
@@ -95,6 +107,46 @@ export async function render(root, app) {
       </section>
 
       <section class="card">
+        <div class="card-title">Google Drive</div>
+        <div class="rate-note" style="margin-top:0">
+          Синхронизация файла <b>garage.db</b> между ПК и телефоном через ваш Google Drive.
+          Работайте на одном устройстве за раз — конфликтов не будет. Файл создаётся этим приложением.
+        </div>
+        <label class="field" style="margin-top:10px">
+          <span>OAuth Client ID</span>
+          <input id="drive-client" type="text" autocomplete="off" spellcheck="false"
+                 placeholder="xxxxx.apps.googleusercontent.com"
+                 value="${escHtml(drive.clientId)}">
+        </label>
+        <button class="btn btn-ghost btn-block" id="drive-save-client" type="button" style="margin-top:8px">Сохранить Client ID</button>
+        <div id="drive-status" class="backup-status" style="margin-top:10px">Проверка…</div>
+        <label class="check-row">
+          <input type="checkbox" id="drive-auto" ${drive.auto ? 'checked' : ''}>
+          Автосинхронизация после изменений
+        </label>
+        <div class="data-actions" style="margin-top:8px">
+          <button class="btn btn-primary btn-block" id="drive-connect" type="button">Подключить Google</button>
+          <button class="btn btn-ghost btn-block" id="drive-push" type="button">⬆ Загрузить в Drive</button>
+          <button class="btn btn-ghost btn-block" id="drive-pull" type="button">⬇ Скачать из Drive</button>
+          <button class="btn btn-ghost btn-block" id="drive-disconnect" type="button">Отключить Google</button>
+        </div>
+        <details class="drive-help">
+          <summary>Как настроить Google Drive</summary>
+          <div class="rate-note">
+            1. Открой <b>console.cloud.google.com</b> → создай проект.<br>
+            2. Включи <b>Google Drive API</b>.<br>
+            3. OAuth consent screen → External → добавь свой Google-аккаунт в Test users,
+            в Data access добавь scope <b>.../auth/drive.file</b>.<br>
+            4. Credentials → Create credentials → OAuth client ID → Web application.<br>
+            5. Authorized JavaScript origins: <b>${escHtml(location.origin)}</b>.<br>
+            6. Скопируй Client ID сюда и нажми «Подключить Google».<br><br>
+            Приложение запрашивает только доступ к файлам, которые создало само
+            (<code>drive.file</code>). Данные хранятся в вашем Google Drive.
+          </div>
+        </details>
+      </section>
+
+      <section class="card">
         <div class="card-title">О приложении</div>
         <div class="data-note" style="margin-top:0">
           <b>Гаражный учёт · этап 4</b><br>
@@ -107,13 +159,164 @@ export async function render(root, app) {
           может показывать пустую страницу при нажатии системной кнопки «Назад» — это известная ошибка Firefox,
           а не приложения. В Chrome навигация проверена и работает.
         </div>
-        <div class="rate-note">Данные не уходят в сеть: всё считается на устройстве.</div>
+        <div class="rate-note">Без Google Drive данные не уходят в сеть: всё считается на устройстве. При включённом Drive файл базы загружается в ваш Google Drive.</div>
       </section>
     </div>
   `;
 
   const rentInput = root.querySelector('#set-rent');
   const carryInput = root.querySelector('#set-carry');
+  const driveClientInput = root.querySelector('#drive-client');
+  const driveAutoInput = root.querySelector('#drive-auto');
+  const driveStatusEl = root.querySelector('#drive-status');
+  const driveConnectBtn = root.querySelector('#drive-connect');
+  const drivePushBtn = root.querySelector('#drive-push');
+  const drivePullBtn = root.querySelector('#drive-pull');
+  const driveDisconnectBtn = root.querySelector('#drive-disconnect');
+
+  async function renderDriveStatus() {
+    const status = getDriveStatus();
+    driveConnectBtn.disabled = !status.clientId;
+    drivePushBtn.disabled = !status.connected;
+    drivePullBtn.disabled = !status.connected;
+    driveDisconnectBtn.disabled = !status.connected;
+    if (!status.clientId) {
+      driveStatusEl.textContent = 'Укажите OAuth Client ID и сохраните.';
+      return;
+    }
+    if (!status.connected) {
+      driveStatusEl.textContent = 'Не подключено к Google.';
+      return;
+    }
+    let line = 'Подключено к Google.';
+    if (status.lastSync) {
+      line += ` Последняя синхронизация: ${dateTimeRu(status.lastSync)}.`;
+    }
+    if (status.dirty) line += ' Есть несохранённые в Drive изменения.';
+    driveStatusEl.textContent = line;
+    try {
+      const file = await findDriveFile();
+      if (file) {
+        driveStatusEl.textContent += ` В Drive: garage.db, изменён ${dateTimeRu(file.modifiedTime)}.`;
+      } else {
+        driveStatusEl.textContent += ' В Drive файла пока нет.';
+      }
+    } catch (_) {
+      /* статус не критичен */
+    }
+  }
+
+  root.querySelector('#drive-save-client').addEventListener('click', async () => {
+    const clientId = driveClientInput.value.trim();
+    if (!clientId) {
+      app.toast('Укажите OAuth Client ID', 'error');
+      return;
+    }
+    saveDriveConfig({ clientId, auto: driveAutoInput.checked });
+    await app.refresh();
+    app.toast('Client ID сохранён');
+  });
+
+  driveAutoInput.addEventListener('change', async () => {
+    saveDriveConfig({ auto: driveAutoInput.checked });
+    app.toast(driveAutoInput.checked ? 'Автосинхронизация включена' : 'Автосинхронизация выключена');
+  });
+
+  driveConnectBtn.addEventListener('click', async () => {
+    const clientId = driveClientInput.value.trim();
+    if (!clientId) {
+      app.toast('Укажите OAuth Client ID', 'error');
+      return;
+    }
+    saveDriveConfig({ clientId, auto: driveAutoInput.checked });
+    driveConnectBtn.disabled = true;
+    driveConnectBtn.textContent = 'Подключение…';
+    try {
+      await connectDrive(clientId);
+      driveConnectBtn.textContent = 'Подключить Google';
+      const remote = await findDriveFile().catch(() => null);
+      const status = getDriveStatus();
+      if (remote && !status.lastSync) {
+        const download = await app.confirm(
+          'В Google Drive уже есть база',
+          'Скачать её на это устройство? Текущая локальная база будет заменена.',
+          { confirmLabel: 'Скачать', danger: true }
+        );
+        if (download) {
+          await pullDrive();
+          location.reload();
+          return;
+        }
+        app.toast('Оставлена локальная база. Загрузите её в Drive кнопкой ниже.');
+      }
+      if (!remote) {
+        await pushDrive();
+        app.toast('База загружена в Google Drive');
+      }
+      if (getDriveStatus().lastSync) {
+        const sync = await autoDriveSync().catch(() => null);
+        if (sync && sync.reload) {
+          location.reload();
+          return;
+        }
+      }
+      await renderDriveStatus();
+      app.toast('Google Drive подключён');
+    } catch (e) {
+      app.toast(errorText(e), 'error');
+      driveConnectBtn.disabled = false;
+      driveConnectBtn.textContent = 'Подключить Google';
+    }
+  });
+
+  driveDisconnectBtn.addEventListener('click', async () => {
+    disconnectDrive();
+    await renderDriveStatus();
+    app.toast('Google Drive отключён');
+  });
+
+  drivePushBtn.addEventListener('click', async () => {
+    const ok = await app.confirm(
+      'Загрузить базу в Google Drive?',
+      'Файл garage.db в Drive будет заменён текущей базой с этого устройства.',
+      { confirmLabel: 'Загрузить', danger: false }
+    );
+    if (!ok) return;
+    drivePushBtn.disabled = true;
+    drivePushBtn.textContent = 'Загрузка…';
+    try {
+      const result = await pushDrive();
+      await renderDriveStatus();
+      app.toast(`База загружена в Drive (${formatBytes(result.bytes)})`);
+    } catch (e) {
+      app.toast(errorText(e), 'error');
+    } finally {
+      drivePushBtn.disabled = false;
+      drivePushBtn.textContent = '⬆ Загрузить в Drive';
+    }
+  });
+
+  drivePullBtn.addEventListener('click', async () => {
+    const ok = await app.confirm(
+      'Скачать базу из Google Drive?',
+      'Текущая база на этом устройстве будет заменена копией из Drive. Перед заменой она сохранится как garage.db.bak.',
+      { confirmLabel: 'Скачать', danger: true }
+    );
+    if (!ok) return;
+    drivePullBtn.disabled = true;
+    drivePullBtn.textContent = 'Скачивание…';
+    try {
+      await pullDrive();
+      location.reload();
+    } catch (e) {
+      drivePullBtn.disabled = false;
+      drivePullBtn.textContent = '⬇ Скачать из Drive';
+      app.toast(errorText(e), 'error');
+    }
+  });
+
+  renderDriveStatus();
+
 
   carryInput.addEventListener('change', async () => {
     carryInput.disabled = true;
