@@ -6,8 +6,8 @@
       "title": "Гаражный учёт — PWA (этапы 1–4)",
       "kind": "html",
       "createdAt": "2026-12-05T16:16:33.175Z",
-      "updatedAt": "2026-12-08T17:57:32.538Z",
-      "rev": 30,
+      "updatedAt": "2026-12-08T18:19:46.700Z",
+      "rev": 31,
       "files": [
         "README.md",
         "css/styles.css",
@@ -46,7 +46,7 @@
         "vendor/wa-sqlite/src/sqlite-api.js",
         "vendor/wa-sqlite/src/sqlite-constants.js"
       ],
-      "description": "1.12.1 — индикатор Google Drive, защита от перезаписи и аккуратная авто-загрузка."
+      "description": "1.13.0 — установка PWA, офлайн-индикатор и превью главного фото в карточке заказа."
     }
   },
   "tombstones": [

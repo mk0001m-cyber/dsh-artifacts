@@ -40,6 +40,59 @@ export async function render(root, app) {
   const monthSelect = root.querySelector('#orders-month');
   const modeBox = root.querySelector('#orders-mode');
 
+  let thumbObserver = null;
+  let thumbUrls = [];
+
+  function clearThumbs() {
+    if (thumbObserver) {
+      thumbObserver.disconnect();
+      thumbObserver = null;
+    }
+    for (const url of thumbUrls) URL.revokeObjectURL(url);
+    thumbUrls = [];
+  }
+
+  async function loadThumb(button) {
+    if (button.dataset.loaded) return;
+    button.dataset.loaded = '1';
+    try {
+      const photo = await call('order_photos.get', { id: Number(button.dataset.photoId) });
+      if (!button.isConnected) return;
+      const blob = new Blob([photo.data], { type: photo.mime || 'image/jpeg' });
+      const url = URL.createObjectURL(blob);
+      thumbUrls.push(url);
+      const img = document.createElement('img');
+      img.src = url;
+      img.alt = 'Фото автомобиля';
+      img.loading = 'lazy';
+      button.innerHTML = '';
+      button.appendChild(img);
+    } catch (_) {
+      /* превью не критично */
+    }
+  }
+
+  function setupThumbs() {
+    const buttons = [...list.querySelectorAll('[data-photo-id]')];
+    if (!buttons.length) return;
+    if (!('IntersectionObserver' in window)) {
+      for (const button of buttons) loadThumb(button);
+      return;
+    }
+    thumbObserver = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          if (entry.isIntersecting) {
+            thumbObserver.unobserve(entry.target);
+            loadThumb(entry.target);
+          }
+        }
+      },
+      { rootMargin: '200px' }
+    );
+    buttons.forEach((button) => thumbObserver.observe(button));
+  }
+
   const current = () => (mode === 'archive' ? archived || [] : activeOrders);
 
   function updateCount(visible) {
@@ -84,10 +137,12 @@ export async function render(root, app) {
     updateCount(rows.length);
 
     if (archiveLoading) {
+      clearThumbs();
       list.innerHTML = '<div class="empty">Загружаем архив…</div>';
       return;
     }
     if (!rows.length) {
+      clearThumbs();
       if (!current().length) {
         list.innerHTML =
           mode === 'archive'
@@ -98,7 +153,9 @@ export async function render(root, app) {
       }
       return;
     }
+    clearThumbs();
     list.innerHTML = rows.map((order) => orderCard(order, mode === 'archive')).join('');
+    setupThumbs();
   }
 
   async function setMode(next) {
@@ -178,12 +235,16 @@ function orderCard(order, archivedView) {
     : 'нет патронов';
   const year = order.car_year ? ` · ${order.car_year}` : '';
   const photoCount = Number(order.photo_count) || 0;
+  const mainPhoto = order.main_photo_id
+    ? `<button class="order-photo" type="button" data-action="photos" data-photo-id="${order.main_photo_id}" aria-label="Открыть фото"><span>📷</span></button>`
+    : '';
   const photoButton = `<button class="btn btn-ghost btn-sm" type="button" data-action="photos">📷 ${
     photoCount || 'Фото'
   }</button>`;
   return `
     <article class="order-card${archivedView ? ' archived' : ''}" data-id="${order.id}">
       <div class="order-top">
+        ${mainPhoto}
         <div>
           <div class="order-date">${escHtml(dateRu(order.date))}${archivedView ? ' · архив' : ''}</div>
           <div class="order-auto">${escHtml(order.auto)}${escHtml(year)}</div>

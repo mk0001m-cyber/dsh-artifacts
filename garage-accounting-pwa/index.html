@@ -52,10 +52,15 @@
         </span>
       </div>
       <div class="header-actions">
+        <span class="net-indicator online" id="net-indicator" title="Онлайн" aria-label="Онлайн"></span>
         <button class="drive-indicator hidden" id="drive-indicator" type="button" aria-label="Google Drive" title="Google Drive">☁</button>
-        <span class="app-version">v1.12.1</span>
+        <span class="app-version">v1.13.0</span>
       </div>
     </header>
+
+    <div id="offline-banner" class="offline-banner hidden" role="status">
+      📴 Офлайн-режим — данные сохраняются на устройстве. Google Drive синхронизируется при подключении.
+    </div>
 
     <main id="view" class="view" aria-live="polite"></main>
 
@@ -90,6 +95,18 @@
     </div>
     <button class="btn btn-primary btn-sm" id="update-apply" type="button">Обновить</button>
   </div>
+
+  <div id="install-banner" class="install-banner hidden" role="status">
+    <div class="install-text">
+      <b>Установить приложение</b>
+      <span>Быстрый доступ с главного экрана</span>
+    </div>
+    <div class="install-actions">
+      <button class="btn btn-primary btn-sm" id="install-apply" type="button">Установить</button>
+      <button class="btn btn-ghost btn-sm" id="install-dismiss" type="button" aria-label="Скрыть">✕</button>
+    </div>
+  </div>
+
 
   <div id="modal-root"></div>
   <div id="toast-root" aria-live="polite"></div>

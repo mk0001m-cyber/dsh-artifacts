@@ -9,7 +9,7 @@ import * as moneyView from './ui/money.js';
 import * as pricesView from './ui/prices.js';
 import * as settingsView from './ui/settings.js';
 
-const APP_VERSION = '1.12.1 · этап 4';
+const APP_VERSION = '1.13.0 · этап 4';
 
 const views = {
   orders: ordersView,
@@ -327,9 +327,97 @@ function maybeWeeklyReminder() {
   );
 }
 
+let deferredInstallPrompt = null;
+
+function setupInstallBanner() {
+  const banner = document.getElementById('install-banner');
+  const apply = document.getElementById('install-apply');
+  const dismiss = document.getElementById('install-dismiss');
+  if (!banner || !apply || !dismiss) return;
+
+  const installed =
+    (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) ||
+    window.navigator.standalone === true;
+  let dismissedAt = 0;
+  try {
+    dismissedAt = Number(localStorage.getItem('garage.installDismissed') || 0);
+  } catch (_) {
+    dismissedAt = 0;
+  }
+  const recentlyDismissed = dismissedAt && Date.now() - dismissedAt < 14 * 86400000;
+  if (installed) return;
+
+  window.addEventListener('beforeinstallprompt', (event) => {
+    event.preventDefault();
+    if (recentlyDismissed) return;
+    deferredInstallPrompt = event;
+    const update = document.getElementById('update-banner');
+    if (!update || update.classList.contains('hidden')) banner.classList.remove('hidden');
+  });
+
+  apply.addEventListener('click', async () => {
+    if (!deferredInstallPrompt) return;
+    apply.disabled = true;
+    try {
+      deferredInstallPrompt.prompt();
+      const choice = await deferredInstallPrompt.userChoice.catch(() => null);
+      deferredInstallPrompt = null;
+      banner.classList.add('hidden');
+      if (choice && choice.outcome === 'accepted') {
+        try {
+          localStorage.removeItem('garage.installDismissed');
+        } catch (_) {
+          /* ignore */
+        }
+      }
+    } finally {
+      apply.disabled = false;
+    }
+  });
+
+  dismiss.addEventListener('click', () => {
+    banner.classList.add('hidden');
+    try {
+      localStorage.setItem('garage.installDismissed', String(Date.now()));
+    } catch (_) {
+      /* ignore */
+    }
+  });
+
+  window.addEventListener('appinstalled', () => {
+    deferredInstallPrompt = null;
+    banner.classList.add('hidden');
+    try {
+      localStorage.removeItem('garage.installDismissed');
+    } catch (_) {
+      /* ignore */
+    }
+  });
+}
+
+function setupNetworkStatus() {
+  const dot = document.getElementById('net-indicator');
+  const banner = document.getElementById('offline-banner');
+  const update = () => {
+    const offline = navigator.onLine === false;
+    if (dot) {
+      dot.classList.toggle('online', !offline);
+      dot.classList.toggle('offline', offline);
+      dot.title = offline ? 'Офлайн-режим' : 'Онлайн';
+      dot.setAttribute('aria-label', offline ? 'Офлайн-режим' : 'Онлайн');
+    }
+    if (banner) banner.classList.toggle('hidden', !offline);
+    if (!offline) scheduleDrivePush();
+  };
+  window.addEventListener('online', update);
+  window.addEventListener('offline', update);
+  update();
+}
+
 let appReady = false;
 
-async function boot() {  const problem = preflight();
+async function boot() {
+  const problem = preflight();
   if (problem) throw new Error(problem);
 
   const initPromise = call('init');
@@ -380,6 +468,8 @@ function showUpdateBanner() {
   updateShown = true;
   const el = document.getElementById('update-banner');
   if (el) el.classList.remove('hidden');
+  const install = document.getElementById('install-banner');
+  if (install) install.classList.add('hidden');
 }
 
 function requestPersist() {
@@ -457,6 +547,9 @@ document.addEventListener('DOMContentLoaded', () => {
       return;
     }
   });
+
+  setupInstallBanner();
+  setupNetworkStatus();
 
   boot().catch((e) => {
     console.error(e);
