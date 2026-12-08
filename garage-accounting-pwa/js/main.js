@@ -2,6 +2,7 @@ import { call } from './db.js';
 import { escHtml, errorText, todayISO } from './format.js';
 import { openOrderForm } from './ui/order-form.js';
 import { markDriveDirty, scheduleDrivePush, autoDriveSync, renderDriveIndicator } from './drive.js';
+import { isPinEnabled, verifyPin } from './pin.js';
 import * as ordersView from './ui/orders.js';
 import * as stockView from './ui/stock.js';
 import * as purchasesView from './ui/purchases.js';
@@ -9,7 +10,7 @@ import * as moneyView from './ui/money.js';
 import * as pricesView from './ui/prices.js';
 import * as settingsView from './ui/settings.js';
 
-const APP_VERSION = '1.14.0 · этап 4';
+const APP_VERSION = '1.15.0 · этап 4';
 
 const views = {
   orders: ordersView,
@@ -414,6 +415,65 @@ function setupNetworkStatus() {
   update();
 }
 
+function showLock(onUnlock) {
+  const screen = document.getElementById('lock-screen');
+  const input = document.getElementById('lock-pin');
+  const button = document.getElementById('lock-submit');
+  const error = document.getElementById('lock-error');
+  if (!screen || !input || !button) {
+    onUnlock();
+    return;
+  }
+  screen.classList.remove('hidden');
+  input.value = '';
+  error.textContent = '';
+  setTimeout(() => input.focus(), 60);
+
+  const submit = async () => {
+    const pin = input.value.trim();
+    if (!/^\d{4,6}$/.test(pin)) {
+      error.textContent = 'Введите 4–6 цифр';
+      return;
+    }
+    button.disabled = true;
+    button.textContent = 'Проверка…';
+    error.textContent = '';
+    try {
+      const ok = await verifyPin(pin);
+      if (ok) {
+        screen.classList.add('hidden');
+        input.value = '';
+        onUnlock();
+        return;
+      }
+      error.textContent = 'Неверный PIN';
+      input.value = '';
+      input.focus();
+    } catch (e) {
+      error.textContent = errorText(e);
+    } finally {
+      button.disabled = false;
+      button.textContent = 'Открыть';
+    }
+  };
+
+  button.onclick = submit;
+  input.onkeydown = (event) => {
+    if (event.key === 'Enter') submit();
+  };
+}
+
+let appStarted = false;
+
+function startApp() {
+  if (appStarted) return;
+  appStarted = true;
+  boot().catch((e) => {
+    console.error(e);
+    showFatal(e);
+  });
+}
+
 let appReady = false;
 
 async function boot() {
@@ -551,10 +611,8 @@ document.addEventListener('DOMContentLoaded', () => {
   setupInstallBanner();
   setupNetworkStatus();
 
-  boot().catch((e) => {
-    console.error(e);
-    showFatal(e);
-  });
+  if (isPinEnabled()) showLock(startApp);
+  else startApp();
 
   if ('serviceWorker' in navigator) {
     navigator.serviceWorker.addEventListener('controllerchange', () => {

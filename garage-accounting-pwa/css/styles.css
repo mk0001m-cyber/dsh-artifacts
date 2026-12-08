@@ -127,6 +127,41 @@ a { color: var(--primary); }
   padding: 4px 8px;
   border-radius: 999px;
 }
+.lock-screen {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: var(--bg);
+}
+.lock-screen.hidden { display: none; }
+.lock-card {
+  width: min(360px, 100%);
+  padding: 24px;
+  border: 1px solid var(--border);
+  border-radius: 18px;
+  background: var(--surface);
+  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.45);
+  text-align: center;
+}
+.lock-icon { font-size: 32px; margin-bottom: 6px; }
+.lock-card h2 { margin: 0 0 4px; font-size: 20px; }
+.lock-card p { margin: 0 0 16px; color: var(--muted); font-size: 13px; }
+.lock-card input {
+  width: 100%;
+  margin-bottom: 10px;
+  padding: 13px 14px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: 22px;
+  letter-spacing: 8px;
+  text-align: center;
+}
+.lock-error { min-height: 18px; margin-top: 8px; color: var(--red); font-size: 12px; }
 .header-actions { display: flex; align-items: center; gap: 6px; }
 .drive-indicator {
   width: 28px;
@@ -760,6 +795,11 @@ label.field > span { font-size: 11px; font-weight: 700; color: var(--muted); tex
 .report-line-total { padding-top: 9px; margin-top: 3px; border-top: 1px solid var(--border-strong); font-size: 15px; }
 .report-line-total span { color: var(--text); font-weight: 800; text-transform: uppercase; letter-spacing: 0.4px; font-size: 11px; }
 .report-line-total b { font-size: 20px; }
+.boss-history-row { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; padding: 7px 0; border-bottom: 1px solid var(--border); font-size: 12px; }
+.boss-history-row:last-child { border-bottom: 0; }
+.boss-history-row > div { display: flex; flex-direction: column; gap: 1px; }
+.boss-history-row b { font-variant-numeric: tabular-nums; }
+.boss-history-row span { color: var(--muted); font-size: 11px; }
 .drive-help { margin-top: 10px; }
 .drive-help summary { cursor: pointer; color: var(--muted); font-size: 12px; font-weight: 700; }
 .drive-help[open] summary { margin-bottom: 6px; }

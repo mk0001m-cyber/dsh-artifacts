@@ -5,7 +5,7 @@
  * (см. db-worker.js), иначе ON DELETE CASCADE не сработает.
  */
 
-export const SCHEMA_VERSION = 4;
+export const SCHEMA_VERSION = 5;
 
 export const DEFAULT_SETTINGS = {
   rent_per_month: '4000',
@@ -180,4 +180,20 @@ CREATE TABLE IF NOT EXISTS order_photos (
 );
 
 CREATE INDEX IF NOT EXISTS ix_order_photos_order ON order_photos(order_id);
+`;
+
+/**
+ * Миграция v4 → v5: журнал выгруженных отчётов для начальства.
+ */
+export const DDL_V5 = `
+CREATE TABLE IF NOT EXISTS report_log (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  period TEXT NOT NULL,
+  total REAL NOT NULL,
+  order_count INTEGER NOT NULL DEFAULT 0,
+  method TEXT NOT NULL DEFAULT '',
+  sent_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS ix_report_log_sent ON report_log(sent_at);
 `;

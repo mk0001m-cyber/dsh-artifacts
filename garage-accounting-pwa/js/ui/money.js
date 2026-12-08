@@ -233,6 +233,45 @@ async function renderBossReport(body, app) {
 
   const reportBox = body.querySelector('#boss-report');
 
+  async function refreshHistory(reportBoxEl) {
+    const box = reportBoxEl.querySelector('#boss-history');
+    if (!box) return;
+    try {
+      const rows = await call('reports.list', { limit: 12 });
+      if (!rows.length) {
+        box.innerHTML = '<div class="rate-note">Пока нет отправленных отчётов.</div>';
+        return;
+      }
+      const labels = { copy: 'копия', download: 'TXT', share: 'поделиться' };
+      box.innerHTML = rows
+        .map(
+          (row) => `<div class="boss-history-row">
+            <div><b>${escHtml(row.period)}</b><span>${escHtml(
+              dateTimeRu(row.sentAt)
+            )} · ${escHtml(labels[row.method] || row.method || 'выгрузка')}</span></div>
+            <b>${money(row.total)}</b>
+          </div>`
+        )
+        .join('');
+    } catch (_) {
+      box.innerHTML = '<div class="rate-note">История недоступна.</div>';
+    }
+  }
+
+  async function remember(report, method) {
+    try {
+      await call('reports.log', {
+        period: report.slip.period,
+        total: report.slip.totalFinal,
+        orderCount: report.slip.orderCount,
+        method
+      });
+      await refreshHistory(reportBox);
+    } catch (_) {
+      /* выгрузка важнее записи истории */
+    }
+  }
+
   async function load() {
     reportBox.innerHTML = '<div class="empty">Загрузка…</div>';
     try {
@@ -313,12 +352,17 @@ async function renderBossReport(body, app) {
               : ''
           }
         </div>
-        <div class="rate-note">После копирования или отправки напоминание в пятницу скроется.</div>`;
+        <div class="rate-note">После копирования или отправки напоминание в пятницу скроется.</div>
+        <div class="section-title" style="margin-top:16px">История отправок</div>
+        <div id="boss-history"></div>`;
+
+      await refreshHistory(reportBox);
 
       reportBox.querySelector('#boss-copy').addEventListener('click', async () => {
         try {
           await navigator.clipboard.writeText(bossReportText(report));
           await markWeeklyReportSent(app);
+          await remember(report, 'copy');
           app.toast('Отчёт скопирован — вставьте в мессенджер');
         } catch (e) {
           app.toast('Не удалось скопировать текст', 'error');
@@ -336,6 +380,7 @@ async function renderBossReport(body, app) {
         a.remove();
         setTimeout(() => URL.revokeObjectURL(url), 10000);
         await markWeeklyReportSent(app);
+        await remember(report, 'download');
         app.toast('Файл отчёта скачан');
       });
 
@@ -345,6 +390,7 @@ async function renderBossReport(body, app) {
           try {
             await navigator.share({ title: 'Моя доля', text: bossReportText(report) });
             await markWeeklyReportSent(app);
+            await remember(report, 'share');
           } catch (e) {
             if (e && e.name === 'AbortError') return;
             app.toast(errorText(e), 'error');

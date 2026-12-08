@@ -34,6 +34,18 @@
     <div class="boot-text" id="boot-text">Открываем базу…</div>
   </div>
 
+  <div id="lock-screen" class="lock-screen hidden">
+    <div class="lock-card">
+      <div class="lock-icon" aria-hidden="true">🔒</div>
+      <h2 id="lock-title">Приложение заблокировано</h2>
+      <p>Введите PIN-код</p>
+      <input id="lock-pin" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="6"
+             autocomplete="off" aria-label="PIN-код">
+      <button class="btn btn-primary btn-block" id="lock-submit" type="button">Открыть</button>
+      <div id="lock-error" class="lock-error" role="alert"></div>
+    </div>
+  </div>
+
   <div id="app" class="app hidden">
     <header class="app-header">
       <div class="brand">
@@ -54,7 +66,7 @@
       <div class="header-actions">
         <span class="net-indicator online" id="net-indicator" title="Онлайн" aria-label="Онлайн"></span>
         <button class="drive-indicator hidden" id="drive-indicator" type="button" aria-label="Google Drive" title="Google Drive">☁</button>
-        <span class="app-version">v1.14.0</span>
+        <span class="app-version">v1.15.0</span>
       </div>
     </header>
 

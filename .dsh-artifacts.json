@@ -6,8 +6,8 @@
       "title": "Гаражный учёт — PWA (этапы 1–4)",
       "kind": "html",
       "createdAt": "2026-12-05T16:16:33.175Z",
-      "updatedAt": "2026-12-08T18:39:18.963Z",
-      "rev": 32,
+      "updatedAt": "2026-12-08T18:51:49.605Z",
+      "rev": 33,
       "files": [
         "README.md",
         "css/styles.css",
@@ -23,6 +23,7 @@
         "js/money.js",
         "js/names.js",
         "js/photos.js",
+        "js/pin.js",
         "js/salary.js",
         "js/schema.js",
         "js/stats.js",
@@ -46,7 +47,7 @@
         "vendor/wa-sqlite/src/sqlite-api.js",
         "vendor/wa-sqlite/src/sqlite-constants.js"
       ],
-      "description": "1.14.0 — журнал Drive, проверка целостности копий, предпросмотр импорта и защита от перезаписи."
+      "description": "1.15.0 — история отправок отчётов и локальный PIN-код при открытии."
     }
   },
   "tombstones": [

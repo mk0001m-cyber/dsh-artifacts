@@ -14,6 +14,7 @@ import {
   getDriveLog,
   clearDriveLog
 } from '../drive.js';
+import { isPinEnabled, setPin, verifyPin, disablePin } from '../pin.js';
 
 export async function render(root, app) {
   const settings = app.state.settings;
@@ -155,6 +156,28 @@ export async function render(root, app) {
             (<code>drive.file</code>). Данные хранятся в вашем Google Drive.
           </div>
         </details>
+      </section>
+
+      <section class="card">
+        <div class="card-title">Безопасность</div>
+        <div id="pin-status" class="backup-status">Проверка…</div>
+        <label class="field" style="margin-top:10px">
+          <span>Текущий PIN (если включён)</span>
+          <input id="pin-current" type="password" inputmode="numeric" maxlength="6" autocomplete="off">
+        </label>
+        <div class="grid-2">
+          <label class="field"><span>Новый PIN</span><input id="pin-new" type="password" inputmode="numeric" maxlength="6" autocomplete="off" placeholder="4–6 цифр"></label>
+          <label class="field"><span>Повторите PIN</span><input id="pin-confirm" type="password" inputmode="numeric" maxlength="6" autocomplete="off"></label>
+        </div>
+        <div class="data-actions" style="margin-top:10px">
+          <button class="btn btn-primary btn-block" id="pin-save" type="button">Включить PIN</button>
+          <button class="btn btn-ghost btn-block" id="pin-disable" type="button">Отключить PIN</button>
+        </div>
+        <div class="rate-note">
+          PIN запрашивается при открытии приложения и хранится только на этом устройстве.
+          Это блокировка интерфейса, а не шифрование базы. Если PIN забыт, восстановить его нельзя —
+          понадобится очистка данных сайта; заранее скачайте базу или включите Google Drive.
+        </div>
       </section>
 
       <section class="card">
@@ -382,6 +405,82 @@ export async function render(root, app) {
     }
   });
 
+  const pinStatusEl = root.querySelector('#pin-status');
+  const pinCurrent = root.querySelector('#pin-current');
+  const pinNew = root.querySelector('#pin-new');
+  const pinConfirm = root.querySelector('#pin-confirm');
+  const pinSaveBtn = root.querySelector('#pin-save');
+  const pinDisableBtn = root.querySelector('#pin-disable');
+
+  function paintPinState() {
+    const enabled = isPinEnabled();
+    pinStatusEl.textContent = enabled
+      ? 'PIN включён. При открытии приложения потребуется код.'
+      : 'PIN не установлен.';
+    pinCurrent.disabled = !enabled;
+    pinCurrent.value = '';
+    pinNew.value = '';
+    pinConfirm.value = '';
+    pinSaveBtn.textContent = enabled ? 'Сменить PIN' : 'Включить PIN';
+    pinDisableBtn.disabled = !enabled;
+  }
+
+  async function checkCurrentPin() {
+    if (!isPinEnabled()) return true;
+    if (!/^\d{4,6}$/.test(pinCurrent.value.trim())) {
+      app.toast('Введите текущий PIN', 'error');
+      pinCurrent.focus();
+      return false;
+    }
+    const ok = await verifyPin(pinCurrent.value.trim());
+    if (!ok) {
+      app.toast('Неверный текущий PIN', 'error');
+      pinCurrent.value = '';
+      pinCurrent.focus();
+      return false;
+    }
+    return true;
+  }
+
+  pinSaveBtn.addEventListener('click', async () => {
+    const next = pinNew.value.trim();
+    if (!/^\d{4,6}$/.test(next)) {
+      app.toast('PIN — 4–6 цифр', 'error');
+      pinNew.focus();
+      return;
+    }
+    if (next !== pinConfirm.value.trim()) {
+      app.toast('PIN и подтверждение не совпадают', 'error');
+      pinConfirm.focus();
+      return;
+    }
+    if (!(await checkCurrentPin())) return;
+    pinSaveBtn.disabled = true;
+    try {
+      await setPin(next);
+      paintPinState();
+      app.toast('PIN включён. Он понадобится при следующем открытии.');
+    } catch (e) {
+      app.toast(errorText(e), 'error');
+    } finally {
+      pinSaveBtn.disabled = false;
+    }
+  });
+
+  pinDisableBtn.addEventListener('click', async () => {
+    if (!isPinEnabled()) return;
+    if (!(await checkCurrentPin())) return;
+    pinDisableBtn.disabled = true;
+    try {
+      disablePin();
+      paintPinState();
+      app.toast('PIN отключён');
+    } finally {
+      pinDisableBtn.disabled = !isPinEnabled();
+    }
+  });
+
+  paintPinState();
   renderDriveStatus();
 
 

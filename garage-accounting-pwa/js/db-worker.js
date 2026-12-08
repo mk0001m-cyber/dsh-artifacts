@@ -9,7 +9,7 @@
 import SQLiteESMFactory from '../vendor/wa-sqlite/dist/wa-sqlite-async.js';
 import * as SQLite from '../vendor/wa-sqlite/src/sqlite-api.js';
 import { OPFSAnyContextVFS } from '../vendor/wa-sqlite/src/OPFSAnyContextVFS.js';
-import { SCHEMA_VERSION, DEFAULT_SETTINGS, DDL, DDL_V2, DDL_V3, DDL_V4 } from './schema.js';
+import { SCHEMA_VERSION, DEFAULT_SETTINGS, DDL, DDL_V2, DDL_V3, DDL_V4, DDL_V5 } from './schema.js';
 import { round2, num } from './money.js';
 import { foldName } from './names.js';
 import {
@@ -145,6 +145,21 @@ async function migrate() {
     try {
       await run(DDL_V4);
       await run('PRAGMA user_version = 4');
+      await run('COMMIT');
+    } catch (e) {
+      try {
+        await run('ROLLBACK');
+      } catch (_) {
+        /* ignore */
+      }
+      throw e;
+    }
+  }
+  if (version < 5) {
+    await run('BEGIN');
+    try {
+      await run(DDL_V5);
+      await run('PRAGMA user_version = 5');
       await run('COMMIT');
     } catch (e) {
       try {
@@ -501,6 +516,37 @@ async function markWeeklyReport(week) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) throw new Error('Некорректная неделя отчёта');
   await setSetting('last_weekly_report', value);
   return { value };
+}
+
+async function logReport(payload) {
+  const p = payload || {};
+  const period = String(p.period || '').trim();
+  if (!period) throw new Error('Не указан период отчёта');
+  const total = round2(Number(p.total) || 0);
+  const orderCount = Math.max(0, Number(p.orderCount) || 0);
+  const method = String(p.method || '').trim().slice(0, 30);
+  const sentAt = new Date().toISOString();
+  await run(
+    'INSERT INTO report_log(period, total, order_count, method, sent_at) VALUES(?, ?, ?, ?, ?)',
+    [period, total, orderCount, method, sentAt]
+  );
+  return { id: Number(await scalar('SELECT last_insert_rowid() AS id')), period, total, orderCount, method, sentAt };
+}
+
+async function listReports(limit = 30) {
+  const max = Math.min(100, Math.max(1, Number(limit) || 30));
+  const rows = await all(
+    'SELECT id, period, total, order_count, method, sent_at FROM report_log ORDER BY id DESC LIMIT ?',
+    [max]
+  );
+  return rows.map((r) => ({
+    id: r.id,
+    period: r.period,
+    total: Number(r.total),
+    orderCount: Number(r.order_count),
+    method: r.method,
+    sentAt: r.sent_at
+  }));
 }
 
 async function getOrder(orderId) {
@@ -1908,6 +1954,8 @@ const handlers = {
   'orders.listArchived': () => listOrders('archived'),
   'orders.export': () => listOrders('all'),
   'weekly.markSent': (p) => markWeeklyReport(p && p.week),
+  'reports.log': (p) => logReport(p),
+  'reports.list': (p) => listReports(p && p.limit),
   'orders.get': (p) => getOrder(Number(p && p.id)),
   'orders.create': (p) => createOrder(p),
   'orders.update': (p) => updateOrder(Number(p && p.id), p),
