@@ -6,6 +6,7 @@ const FILE_KEY = 'garage.drive.fileId';
 const SYNC_KEY = 'garage.drive.lastSync';
 const DIRTY_KEY = 'garage.drive.dirty';
 const TOKEN_KEY = 'garage.drive.token';
+const STATE_KEY = 'garage.drive.state';
 const FILE_NAME = 'garage.db';
 const SCOPE = 'https://www.googleapis.com/auth/drive.file';
 
@@ -88,8 +89,67 @@ export function getDriveStatus() {
     connected: !!token,
     fileId: read(FILE_KEY),
     lastSync: read(SYNC_KEY),
-    dirty: read(DIRTY_KEY) === '1'
+    dirty: read(DIRTY_KEY) === '1',
+    state: read(STATE_KEY)
   };
+}
+
+export function setDriveState(state, message = '') {
+  if (!state) remove(STATE_KEY);
+  else write(STATE_KEY, JSON.stringify({ state, message }));
+  renderDriveIndicator();
+}
+
+function getState() {
+  try {
+    const raw = read(STATE_KEY);
+    return raw ? JSON.parse(raw) : null;
+  } catch (_) {
+    return null;
+  }
+}
+
+export function renderDriveIndicator() {
+  const el = document.getElementById('drive-indicator');
+  if (!el) return;
+  const status = getDriveStatus();
+  if (!status.clientId) {
+    el.classList.add('hidden');
+    return;
+  }
+  const state = getState();
+  el.classList.remove('hidden', 'synced', 'dirty', 'conflict', 'off');
+  if (state && state.state === 'conflict') {
+    el.classList.add('conflict');
+    el.textContent = '⚠';
+    el.title = state.message || 'Google Drive: конфликт версий';
+    return;
+  }
+  if (!status.connected) {
+    el.classList.add('off');
+    el.textContent = '☁';
+    el.title = 'Google Drive: не подключён. Нажмите, чтобы открыть настройки.';
+    return;
+  }
+  if (status.dirty) {
+    el.classList.add('dirty');
+    el.textContent = '☁';
+    el.title = 'Google Drive: есть изменения, ждут загрузки.';
+    return;
+  }
+  el.classList.add('synced');
+  el.textContent = '☁';
+  el.title = status.lastSync
+    ? `Google Drive: синхронизировано ${new Date(status.lastSync).toLocaleString('ru-RU')}`
+    : 'Google Drive: подключено';
+}
+
+if (typeof document !== 'undefined') {
+  document.addEventListener('click', (event) => {
+    if (event.target.closest && event.target.closest('#drive-indicator')) {
+      location.hash = '#settings';
+    }
+  });
 }
 
 export function disconnectDrive() {
@@ -98,14 +158,17 @@ export function disconnectDrive() {
   } catch (_) {
     /* ignore */
   }
+  renderDriveIndicator();
 }
 
 export function markDriveDirty() {
   write(DIRTY_KEY, '1');
+  renderDriveIndicator();
 }
 
 export function clearDriveDirty() {
   remove(DIRTY_KEY);
+  renderDriveIndicator();
 }
 
 export function isDriveDirty() {
@@ -166,6 +229,7 @@ export async function connectDrive(clientId) {
             return;
           }
           const token = writeToken(response || {});
+          renderDriveIndicator();
           finish(resolve, token);
         },
         error_callback: (error) => {
@@ -254,11 +318,21 @@ function multipartBody(metadata, buffer) {
   };
 }
 
-export async function pushDrive() {
+export async function pushDrive({ force = false } = {}) {
   const token = readToken();
   if (!token) throw new Error('Подключите Google Drive');
   if (pushInFlight) return pushInFlight;
   pushInFlight = (async () => {
+    const remote = await findDriveFile();
+    const lastSync = read(SYNC_KEY);
+    if (!force && remote && (!lastSync || remote.modifiedTime > lastSync)) {
+      const error = new Error(
+        'В Google Drive более новая база. Скачайте её или подтвердите загрузку своей копии.'
+      );
+      error.code = 'drive-conflict';
+      setDriveState('conflict', error.message);
+      throw error;
+    }
     const buffer = await call('backup.export');
     const fileId = read(FILE_KEY);
     const metadata = { name: FILE_NAME, mimeType: 'application/x-sqlite3' };
@@ -291,6 +365,7 @@ export async function pushDrive() {
     write(FILE_KEY, file.id);
     const syncAt = file.modifiedTime || new Date().toISOString();
     write(SYNC_KEY, syncAt);
+    setDriveState(null);
     clearDriveDirty();
     return { ...file, bytes: buffer.byteLength, syncAt };
   })();
@@ -313,6 +388,7 @@ export async function pullDrive() {
   await call('backup.import', { buffer }, [buffer]);
   write(FILE_KEY, file.id);
   write(SYNC_KEY, file.modifiedTime || new Date().toISOString());
+  setDriveState(null);
   clearDriveDirty();
   return file;
 }
@@ -331,8 +407,13 @@ export async function autoDriveSync() {
     return { action: 'push', ...pushed };
   }
   if (isDriveDirty()) {
-    const pushed = await pushDrive();
-    return { action: 'push', ...pushed };
+    try {
+      const pushed = await pushDrive();
+      return { action: 'push', ...pushed };
+    } catch (e) {
+      if (e && e.code === 'drive-conflict') return { action: 'conflict' };
+      throw e;
+    }
   }
   const lastSync = read(SYNC_KEY);
   if (lastSync && remote.modifiedTime && remote.modifiedTime > lastSync) {
@@ -349,7 +430,7 @@ export function scheduleDrivePush() {
   pushTimer = setTimeout(() => {
     pushTimer = null;
     pushDrive().catch(() => {
-      /* при следующем изменении попробуем снова */
+      renderDriveIndicator();
     });
   }, 4000);
 }

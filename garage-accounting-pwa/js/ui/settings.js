@@ -9,7 +9,8 @@ import {
   pushDrive,
   pullDrive,
   findDriveFile,
-  autoDriveSync
+  autoDriveSync,
+  renderDriveIndicator
 } from '../drive.js';
 
 export async function render(root, app) {
@@ -188,11 +189,16 @@ export async function render(root, app) {
       driveStatusEl.textContent = 'Не подключено к Google.';
       return;
     }
+    if (status.state && status.state.state === 'conflict') {
+      driveStatusEl.textContent =
+        '⚠️ В Google Drive более новая база. Скачайте её или загрузите свою кнопкой ниже.';
+      return;
+    }
     let line = 'Подключено к Google.';
     if (status.lastSync) {
       line += ` Последняя синхронизация: ${dateTimeRu(status.lastSync)}.`;
     }
-    if (status.dirty) line += ' Есть несохранённые в Drive изменения.';
+    if (status.dirty) line += ' Есть изменения, ждут загрузки.';
     driveStatusEl.textContent = line;
     try {
       const file = await findDriveFile();
@@ -213,7 +219,8 @@ export async function render(root, app) {
       return;
     }
     saveDriveConfig({ clientId, auto: driveAutoInput.checked });
-    await app.refresh();
+    renderDriveIndicator();
+    await renderDriveStatus();
     app.toast('Client ID сохранён');
   });
 
@@ -285,7 +292,22 @@ export async function render(root, app) {
     drivePushBtn.disabled = true;
     drivePushBtn.textContent = 'Загрузка…';
     try {
-      const result = await pushDrive();
+      let result;
+      try {
+        result = await pushDrive();
+      } catch (e) {
+        if (!e || e.code !== 'drive-conflict') throw e;
+        const force = await app.confirm(
+          'В Google Drive более новая база',
+          'Загрузить текущую базу и заменить копию в Drive? Изменения из Drive будут потеряны.',
+          { confirmLabel: 'Загрузить мою', danger: true }
+        );
+        if (!force) {
+          await renderDriveStatus();
+          return;
+        }
+        result = await pushDrive({ force: true });
+      }
       await renderDriveStatus();
       app.toast(`База загружена в Drive (${formatBytes(result.bytes)})`);
     } catch (e) {

@@ -6,8 +6,8 @@
       "title": "Гаражный учёт — PWA (этапы 1–4)",
       "kind": "html",
       "createdAt": "2026-12-05T16:16:33.175Z",
-      "updatedAt": "2026-12-07T17:34:52.906Z",
-      "rev": 29,
+      "updatedAt": "2026-12-08T17:57:32.538Z",
+      "rev": 30,
       "files": [
         "README.md",
         "css/styles.css",
@@ -46,7 +46,7 @@
         "vendor/wa-sqlite/src/sqlite-api.js",
         "vendor/wa-sqlite/src/sqlite-constants.js"
       ],
-      "description": "1.12.0 — синхронизация garage.db через Google Drive: OAuth Client ID, загрузка/скачивание, авто-загрузка."
+      "description": "1.12.1 — индикатор Google Drive, защита от перезаписи и аккуратная авто-загрузка."
     }
   },
   "tombstones": [

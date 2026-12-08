@@ -127,6 +127,22 @@ a { color: var(--primary); }
   padding: 4px 8px;
   border-radius: 999px;
 }
+.header-actions { display: flex; align-items: center; gap: 6px; }
+.drive-indicator {
+  width: 28px;
+  height: 28px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 15px;
+  line-height: 1;
+  cursor: pointer;
+}
+.drive-indicator.synced { color: var(--green); border-color: rgba(46, 204, 113, 0.45); }
+.drive-indicator.dirty { color: var(--amber); border-color: rgba(255, 183, 77, 0.5); }
+.drive-indicator.conflict { color: var(--red); border-color: rgba(255, 107, 107, 0.55); }
+.drive-indicator.off { color: var(--muted-2); }
 
 .view {
   max-width: 980px;
