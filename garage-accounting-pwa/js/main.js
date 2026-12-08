@@ -9,7 +9,7 @@ import * as moneyView from './ui/money.js';
 import * as pricesView from './ui/prices.js';
 import * as settingsView from './ui/settings.js';
 
-const APP_VERSION = '1.13.0 · этап 4';
+const APP_VERSION = '1.14.0 · этап 4';
 
 const views = {
   orders: ordersView,

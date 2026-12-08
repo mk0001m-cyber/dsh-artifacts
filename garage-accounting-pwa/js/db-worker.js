@@ -175,8 +175,12 @@ async function run(sql, params = []) {
 }
 
 async function all(sql, params = []) {
+  return allOn(db, sql, params);
+}
+
+async function allOn(connection, sql, params = []) {
   const rows = [];
-  for await (const stmt of sqlite3.statements(db, sql)) {
+  for await (const stmt of sqlite3.statements(connection, sql)) {
     if (params && params.length) sqlite3.bind_collection(stmt, params);
     const names = sqlite3.column_names(stmt).slice();
     let rc = await sqlite3.step(stmt);
@@ -1611,6 +1615,20 @@ async function importDb(buffer) {
     } catch (_) {
       backup = null;
     }
+    if (backup) {
+      try {
+        const snapDir = await backupDir(true);
+        const snapHandle = await snapDir.getFileHandle(`garage-${localDateISO()}.db`, {
+          create: true
+        });
+        const snapWriter = await snapHandle.createWritable();
+        await snapWriter.write(backup);
+        await snapWriter.close();
+        await setSetting('last_auto_backup', localDateISO());
+      } catch (_) {
+        /* резервная копия перед импортом — дополнительная страховка */
+      }
+    }
     for (const suffix of ['-journal', '-wal', '-shm']) {
       try {
         await dir.removeEntry(DB_FILE + suffix);
@@ -1748,6 +1766,97 @@ async function readSnapshot(name) {
   return (await handle.getFile()).arrayBuffer();
 }
 
+/**
+ * Проверяет SQLite-файл, не заменяя текущую базу: пишет временную копию,
+ * открывает её отдельным read-only соединением и делает integrity_check.
+ */
+async function verifyDatabaseBuffer(buffer) {
+  await ensureDb();
+  let bytes = buffer;
+  if (bytes instanceof ArrayBuffer) bytes = new Uint8Array(bytes);
+  if (!(bytes instanceof Uint8Array) || !hasSqliteHeader(bytes)) {
+    throw new Error('Это не файл базы SQLite (garage.db)');
+  }
+  const name = `verify-${Date.now()}-${Math.random().toString(16).slice(2)}.db`;
+  const path = `${DB_DIR}/${name}`;
+  const dir = await opfsDir(true);
+  let handle = null;
+  let connection = null;
+  try {
+    handle = await dir.getFileHandle(name, { create: true });
+    const writable = await handle.createWritable();
+    await writable.write(bytes);
+    await writable.close();
+    connection = await sqlite3.open_v2(path, SQLite.SQLITE_OPEN_READONLY, VFS_NAME);
+    const check = await allOn(connection, 'PRAGMA integrity_check');
+    const integrity = check.length ? String(Object.values(check[0])[0]).toLowerCase() : '';
+    if (integrity !== 'ok') throw new Error('Проверка целостности не прошла');
+    const version = Number(Object.values((await allOn(connection, 'PRAGMA user_version'))[0])[0]) || 0;
+    const orders = Number(Object.values((await allOn(connection, 'SELECT COUNT(*) AS n FROM orders'))[0])[0]) || 0;
+    const works = Number(Object.values((await allOn(connection, 'SELECT COUNT(*) AS n FROM order_works'))[0])[0]) || 0;
+    const patrons = Number(
+      Object.values((await allOn(connection, 'SELECT COUNT(*) AS n FROM price_patrons'))[0])[0]
+    ) || 0;
+    const last = Object.values((await allOn(connection, 'SELECT MAX(date) AS d FROM orders'))[0])[0];
+    return {
+      ok: true,
+      version,
+      orders,
+      works,
+      patrons,
+      lastOrder: last || '',
+      bytes: bytes.byteLength
+    };
+  } finally {
+    if (connection) {
+      try {
+        await sqlite3.close(connection);
+      } catch (_) {
+        /* ignore */
+      }
+    }
+    if (handle) {
+      try {
+        await dir.removeEntry(name);
+      } catch (_) {
+        /* ignore */
+      }
+    }
+  }
+}
+
+async function verifyBackups() {
+  await ensureDb();
+  const currentCheck = await all('PRAGMA integrity_check');
+  const currentOk =
+    currentCheck.length && String(Object.values(currentCheck[0])[0]).toLowerCase() === 'ok';
+  const current = {
+    ok: !!currentOk,
+    version: Number(await scalar('PRAGMA user_version')) || 0,
+    orders: Number(await scalar('SELECT COUNT(*) FROM orders')) || 0,
+    works: Number(await scalar('SELECT COUNT(*) FROM order_works')) || 0,
+    patrons: Number(await scalar('SELECT COUNT(*) FROM price_patrons')) || 0,
+    lastOrder: (await scalar('SELECT MAX(date) FROM orders')) || ''
+  };
+
+  const snapshots = await listSnapshots();
+  const results = [];
+  for (const snapshot of snapshots) {
+    try {
+      const buffer = await readSnapshot(snapshot.name);
+      const info = await verifyDatabaseBuffer(buffer);
+      results.push({ ...snapshot, ...info, ok: true });
+    } catch (e) {
+      results.push({ ...snapshot, ok: false, error: String(e.message || e) });
+    }
+  }
+  return {
+    ok: current.ok && results.every((row) => row.ok),
+    current,
+    snapshots: results
+  };
+}
+
 async function restoreSnapshot(name) {
   const bytes = await readSnapshot(name);
   // Перед заменой обязательно сохраняем текущее состояние, даже если
@@ -1846,7 +1955,14 @@ const handlers = {
   },
   'backup.import': (p) => importDb(p && p.buffer),
   'backup.auto': () => autoBackup(),
+  'backup.snapshotNow': async () => {
+    await ensureDb();
+    await writeSnapshot(`garage-${localDateISO()}.db`);
+    return backupStatus();
+  },
   'backup.status': () => backupStatus(),
+  'backup.verify': () => verifyBackups(),
+  'backup.inspect': (p) => verifyDatabaseBuffer(p && p.buffer),
   'backup.snapshot': (p) => readSnapshot(p && p.name),
   'backup.restore': (p) => restoreSnapshot(p && p.name)
 };

@@ -7,6 +7,7 @@ const SYNC_KEY = 'garage.drive.lastSync';
 const DIRTY_KEY = 'garage.drive.dirty';
 const TOKEN_KEY = 'garage.drive.token';
 const STATE_KEY = 'garage.drive.state';
+const LOG_KEY = 'garage.drive.log';
 const FILE_NAME = 'garage.db';
 const SCOPE = 'https://www.googleapis.com/auth/drive.file';
 
@@ -69,6 +70,26 @@ export function getDriveConfig() {
     clientId: read(CLIENT_KEY),
     auto: read(AUTO_KEY, '1') !== '0'
   };
+}
+
+export function getDriveLog() {
+  try {
+    const raw = read(LOG_KEY);
+    const list = raw ? JSON.parse(raw) : [];
+    return Array.isArray(list) ? list : [];
+  } catch (_) {
+    return [];
+  }
+}
+
+function addDriveLog(entry) {
+  const list = getDriveLog();
+  list.unshift({ at: new Date().toISOString(), ...entry });
+  write(LOG_KEY, JSON.stringify(list.slice(0, 50)));
+}
+
+export function clearDriveLog() {
+  remove(LOG_KEY);
 }
 
 export function saveDriveConfig({ clientId, auto }) {
@@ -318,7 +339,7 @@ function multipartBody(metadata, buffer) {
   };
 }
 
-export async function pushDrive({ force = false } = {}) {
+export async function pushDrive({ force = false, automatic = false } = {}) {
   const token = readToken();
   if (!token) throw new Error('Подключите Google Drive');
   if (pushInFlight) return pushInFlight;
@@ -331,6 +352,7 @@ export async function pushDrive({ force = false } = {}) {
       );
       error.code = 'drive-conflict';
       setDriveState('conflict', error.message);
+      addDriveLog({ action: 'conflict', message: error.message });
       throw error;
     }
     const buffer = await call('backup.export');
@@ -367,6 +389,13 @@ export async function pushDrive({ force = false } = {}) {
     write(SYNC_KEY, syncAt);
     setDriveState(null);
     clearDriveDirty();
+    addDriveLog({
+      action: force ? 'force-upload' : 'upload',
+      automatic,
+      bytes: buffer.byteLength,
+      fileId: file.id,
+      modifiedTime: syncAt
+    });
     return { ...file, bytes: buffer.byteLength, syncAt };
   })();
   try {
@@ -385,11 +414,18 @@ export async function pullDrive() {
   if (!file) throw new Error('В Google Drive нет файла garage.db');
   const response = await api(`/files/${encodeURIComponent(file.id)}?alt=media`);
   const buffer = await response.arrayBuffer();
+  const bytes = buffer.byteLength;
   await call('backup.import', { buffer }, [buffer]);
   write(FILE_KEY, file.id);
   write(SYNC_KEY, file.modifiedTime || new Date().toISOString());
   setDriveState(null);
   clearDriveDirty();
+  addDriveLog({
+    action: 'download',
+    bytes,
+    fileId: file.id,
+    modifiedTime: file.modifiedTime || ''
+  });
   return file;
 }
 
@@ -403,12 +439,12 @@ export async function autoDriveSync() {
   if (!config.auto || !config.clientId || !readToken()) return { skipped: true };
   const remote = await findDriveFile();
   if (!remote) {
-    const pushed = await pushDrive();
+    const pushed = await pushDrive({ automatic: true });
     return { action: 'push', ...pushed };
   }
   if (isDriveDirty()) {
     try {
-      const pushed = await pushDrive();
+      const pushed = await pushDrive({ automatic: true });
       return { action: 'push', ...pushed };
     } catch (e) {
       if (e && e.code === 'drive-conflict') return { action: 'conflict' };
@@ -429,7 +465,7 @@ export function scheduleDrivePush() {
   if (pushTimer) clearTimeout(pushTimer);
   pushTimer = setTimeout(() => {
     pushTimer = null;
-    pushDrive().catch(() => {
+    pushDrive({ automatic: true }).catch(() => {
       renderDriveIndicator();
     });
   }, 4000);

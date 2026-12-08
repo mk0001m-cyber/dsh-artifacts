@@ -764,6 +764,12 @@ label.field > span { font-size: 11px; font-weight: 700; color: var(--muted); tex
 .drive-help summary { cursor: pointer; color: var(--muted); font-size: 12px; font-weight: 700; }
 .drive-help[open] summary { margin-bottom: 6px; }
 .drive-help code { font-size: 11px; }
+.drive-log { display: flex; flex-direction: column; gap: 6px; margin: 6px 0 8px; }
+.drive-log-row { display: flex; flex-direction: column; gap: 1px; padding: 7px 9px; border: 1px solid var(--border); border-radius: 8px; font-size: 12px; }
+.drive-log-row b { font-size: 11.5px; }
+.drive-log-row span, .drive-log-row small { color: var(--muted); font-size: 11px; }
+.drive-log-row.bad { border-color: rgba(255, 107, 107, 0.45); }
+.drive-log-row.bad b { color: var(--red); }
 
 .kpi-row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 10px 0; }
 .kpi {
@@ -1217,6 +1223,13 @@ label.field > span { font-size: 11px; font-weight: 700; color: var(--muted); tex
 .snapshot-info b { font-size: 13px; }
 .snapshot-info span { display: block; margin-top: 2px; font-size: 11.5px; color: var(--muted); }
 .snapshot-actions { display: flex; gap: 6px; margin-left: auto; }
+.backup-verify { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; }
+.verify-row { display: flex; flex-direction: column; gap: 1px; padding: 7px 10px; border-radius: 8px; border: 1px solid var(--border); font-size: 12px; }
+.verify-row b { font-size: 11.5px; }
+.verify-row span { color: var(--muted); }
+.verify-row.ok { border-color: rgba(46, 204, 113, 0.35); }
+.verify-row.bad { border-color: rgba(255, 107, 107, 0.5); }
+.verify-row.bad span { color: var(--red); }
 
 .update-banner {
   position: fixed;

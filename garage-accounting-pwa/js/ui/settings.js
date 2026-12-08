@@ -10,7 +10,9 @@ import {
   pullDrive,
   findDriveFile,
   autoDriveSync,
-  renderDriveIndicator
+  renderDriveIndicator,
+  getDriveLog,
+  clearDriveLog
 } from '../drive.js';
 
 export async function render(root, app) {
@@ -100,7 +102,10 @@ export async function render(root, app) {
         <div class="data-actions" style="margin-top:10px">
           <button class="btn btn-ghost btn-block" id="check-update" type="button">🔄 Проверить обновление</button>
           <button class="btn btn-ghost btn-block" id="persist-storage" type="button">🔒 Постоянное хранилище</button>
+          <button class="btn btn-ghost btn-block" id="snapshot-now" type="button">💾 Создать копию сейчас</button>
+          <button class="btn btn-ghost btn-block" id="verify-backups" type="button">🔍 Проверить резервные копии</button>
         </div>
+        <div id="backup-verify" class="backup-verify"></div>
         <div class="rate-note">
           Авто-копия создаётся раз в день в хранилище браузера, хранятся последние 7 дней.
           «Скачать базу» — внешняя копия на телефон/компьютер.
@@ -131,6 +136,11 @@ export async function render(root, app) {
           <button class="btn btn-ghost btn-block" id="drive-pull" type="button">⬇ Скачать из Drive</button>
           <button class="btn btn-ghost btn-block" id="drive-disconnect" type="button">Отключить Google</button>
         </div>
+        <details class="drive-help">
+          <summary>Журнал синхронизаций</summary>
+          <div id="drive-log" class="drive-log"></div>
+          <button class="btn btn-ghost btn-sm" id="drive-log-clear" type="button">Очистить журнал</button>
+        </details>
         <details class="drive-help">
           <summary>Как настроить Google Drive</summary>
           <div class="rate-note">
@@ -174,8 +184,37 @@ export async function render(root, app) {
   const drivePushBtn = root.querySelector('#drive-push');
   const drivePullBtn = root.querySelector('#drive-pull');
   const driveDisconnectBtn = root.querySelector('#drive-disconnect');
+  const driveLogEl = root.querySelector('#drive-log');
+
+  function renderDriveLog() {
+    const log = getDriveLog();
+    if (!log.length) {
+      driveLogEl.innerHTML = '<div class="rate-note">Пока нет записей.</div>';
+      return;
+    }
+    const labels = {
+      upload: '⬆ Загружено',
+      'force-upload': '⬆ Загружено (принудительно)',
+      download: '⬇ Скачано',
+      conflict: '⚠ Конфликт'
+    };
+    driveLogEl.innerHTML = log
+      .slice(0, 12)
+      .map((entry) => {
+        const meta = [];
+        if (entry.bytes) meta.push(formatBytes(entry.bytes));
+        if (entry.automatic) meta.push('авто');
+        return `<div class="drive-log-row ${entry.action === 'conflict' ? 'bad' : ''}">
+          <b>${escHtml(labels[entry.action] || entry.action)}</b>
+          <span>${escHtml(dateTimeRu(entry.at))}${meta.length ? ' · ' + escHtml(meta.join(' · ')) : ''}</span>
+          ${entry.message ? `<small>${escHtml(entry.message)}</small>` : ''}
+        </div>`;
+      })
+      .join('');
+  }
 
   async function renderDriveStatus() {
+    renderDriveLog();
     const status = getDriveStatus();
     driveConnectBtn.disabled = !status.clientId;
     drivePushBtn.disabled = !status.connected;
@@ -282,6 +321,12 @@ export async function render(root, app) {
     app.toast('Google Drive отключён');
   });
 
+  root.querySelector('#drive-log-clear').addEventListener('click', () => {
+    clearDriveLog();
+    renderDriveLog();
+    app.toast('Журнал синхронизаций очищен');
+  });
+
   drivePushBtn.addEventListener('click', async () => {
     const ok = await app.confirm(
       'Загрузить базу в Google Drive?',
@@ -321,7 +366,7 @@ export async function render(root, app) {
   drivePullBtn.addEventListener('click', async () => {
     const ok = await app.confirm(
       'Скачать базу из Google Drive?',
-      'Текущая база на этом устройстве будет заменена копией из Drive. Перед заменой она сохранится как garage.db.bak.',
+      `Текущая база на этом устройстве (${app.state.orders.length} заказов) будет заменена копией из Drive. Перед заменой она сохранится как garage.db.bak.`,
       { confirmLabel: 'Скачать', danger: true }
     );
     if (!ok) return;
@@ -449,6 +494,9 @@ export async function render(root, app) {
   const backupStatusEl = root.querySelector('#backup-status');
   const snapshotListEl = root.querySelector('#snapshot-list');
   const persistBtn = root.querySelector('#persist-storage');
+  const verifyBtn = root.querySelector('#verify-backups');
+  const verifyBox = root.querySelector('#backup-verify');
+  const snapshotNowBtn = root.querySelector('#snapshot-now');
 
   function daysSince(iso) {
     if (!iso) return Infinity;
@@ -497,6 +545,59 @@ export async function render(root, app) {
       backupStatusEl.innerHTML = `<div class="note err">${escHtml(errorText(e))}</div>`;
     }
   }
+
+  snapshotNowBtn.addEventListener('click', async () => {
+    snapshotNowBtn.disabled = true;
+    snapshotNowBtn.textContent = 'Создаём…';
+    try {
+      await call('backup.snapshotNow');
+      await loadBackupStatus();
+      app.toast('Свежая резервная копия создана');
+    } catch (e) {
+      app.toast(errorText(e), 'error');
+    } finally {
+      snapshotNowBtn.disabled = false;
+      snapshotNowBtn.textContent = '💾 Создать копию сейчас';
+    }
+  });
+
+  verifyBtn.addEventListener('click', async () => {
+    verifyBtn.disabled = true;
+    verifyBtn.textContent = 'Проверка…';
+    verifyBox.innerHTML = '<div class="rate-note">Проверяем текущую базу и авто-копии…</div>';
+    try {
+      const result = await call('backup.verify');
+      const rows = [
+        `<div class="verify-row ${result.current.ok ? 'ok' : 'bad'}">
+          <b>Текущая база</b>
+          <span>${result.current.ok ? 'OK' : 'ОШИБКА'} · заказов: ${result.current.orders} · последний: ${
+            result.current.lastOrder ? dateRu(result.current.lastOrder) : '—'
+          }</span>
+        </div>`,
+        ...result.snapshots.map(
+          (s) => `<div class="verify-row ${s.ok ? 'ok' : 'bad'}">
+            <b>${escHtml(s.date)}</b>
+            <span>${
+              s.ok
+                ? `OK · заказов: ${s.orders} · последний: ${s.lastOrder ? dateRu(s.lastOrder) : '—'} · ${formatBytes(s.bytes)}`
+                : `ОШИБКА: ${escHtml(s.error || 'не читается')}`
+            }</span>
+          </div>`
+        )
+      ];
+      verifyBox.innerHTML = rows.join('');
+      app.toast(
+        result.ok ? 'Все резервные копии в порядке' : 'Есть проблемные копии — показаны в списке',
+        result.ok ? 'ok' : 'error'
+      );
+    } catch (e) {
+      verifyBox.innerHTML = `<div class="note err">${escHtml(errorText(e))}</div>`;
+      app.toast(errorText(e), 'error');
+    } finally {
+      verifyBtn.disabled = false;
+      verifyBtn.textContent = '🔍 Проверить резервные копии';
+    }
+  });
 
   snapshotListEl.addEventListener('click', async (event) => {
     const btn = event.target.closest('[data-snap]');
@@ -629,19 +730,25 @@ export async function render(root, app) {
   fileInput.addEventListener('change', async () => {
     const file = fileInput.files && fileInput.files[0];
     if (!file) return;
-    const ok = await app.confirm(
-      'Импортировать базу?',
-      `Файл «${file.name}» заменит все текущие данные: заказы, склад, закупки, прайсы и курс.\nТекущая база будет сохранена как garage.db.bak.`,
-      { confirmLabel: 'Импортировать', danger: true }
-    );
-    if (!ok) {
-      fileInput.value = '';
-      return;
-    }
     importBtn.disabled = true;
-    importBtn.textContent = 'Импорт…';
+    importBtn.textContent = 'Проверка…';
     try {
       const buffer = await file.arrayBuffer();
+      const info = await call('backup.inspect', { buffer });
+      const ok = await app.confirm(
+        'Импортировать базу?',
+        `Файл «${file.name}» содержит:\nзаказов: ${info.orders}, последний: ${
+          info.lastOrder ? dateRu(info.lastOrder) : '—'
+        }, версия схемы: ${info.version}, размер: ${formatBytes(info.bytes)}.\n\nВсе текущие данные будут заменены. Текущая база сохранится как garage.db.bak.`,
+        { confirmLabel: 'Импортировать', danger: true }
+      );
+      if (!ok) {
+        fileInput.value = '';
+        importBtn.disabled = false;
+        importBtn.textContent = '⬆ Импорт базы';
+        return;
+      }
+      importBtn.textContent = 'Импорт…';
       await call('backup.import', { buffer }, [buffer]);
       app.toast('База импортирована. Перезагрузка…');
       setTimeout(() => location.reload(), 700);
@@ -650,11 +757,6 @@ export async function render(root, app) {
       importBtn.disabled = false;
       importBtn.textContent = '⬆ Импорт базы';
       app.toast(errorText(e), 'error');
-      try {
-        await app.refresh();
-      } catch (_) {
-        /* состояние покажет следующая загрузка */
-      }
     }
   });
 
