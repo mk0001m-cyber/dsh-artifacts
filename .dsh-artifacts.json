@@ -6,8 +6,8 @@
       "title": "Гаражный учёт — PWA (этапы 1–4)",
       "kind": "html",
       "createdAt": "2026-12-05T16:16:33.175Z",
-      "updatedAt": "2026-12-09T16:45:05.467Z",
-      "rev": 36,
+      "updatedAt": "2026-12-09T16:47:53.547Z",
+      "rev": 37,
       "files": [
         "README.md",
         "css/styles.css",
@@ -20,6 +20,7 @@
         "js/drive.js",
         "js/format.js",
         "js/main.js",
+        "js/max.js",
         "js/money.js",
         "js/names.js",
         "js/photos.js",
@@ -36,6 +37,7 @@
         "js/ui/settings.js",
         "js/ui/stock.js",
         "manifest.json",
+        "max-worker.js",
         "sw.js",
         "vendor/wa-sqlite/LICENSE",
         "vendor/wa-sqlite/dist/wa-sqlite-async.js",
@@ -47,7 +49,7 @@
         "vendor/wa-sqlite/src/sqlite-api.js",
         "vendor/wa-sqlite/src/sqlite-constants.js"
       ],
-      "description": "1.17.0 — корзина с восстановлением, пересчёт склада и журнал изменений."
+      "description": "1.18.0 — интеграция MAX через Cloudflare Worker: отчёт, уведомление о готовности, cron-напоминания."
     }
   },
   "tombstones": [

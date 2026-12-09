@@ -2,6 +2,7 @@ import { call } from '../db.js';
 import { escHtml, errorText, money, usd, dateRu, plural } from '../format.js';
 import { monthLabel, parseDay } from '../salary.js';
 import { compressImage, MAX_EXTRA_PHOTOS } from '../photos.js';
+import { isMaxConfigured, sendMax } from '../max.js';
 import { openOrderForm } from './order-form.js';
 
 export async function render(root, app) {
@@ -208,6 +209,20 @@ export async function render(root, app) {
       openPhotos(app, order);
       return;
     }
+    if (btn.dataset.action === 'max') {
+      btn.disabled = true;
+      try {
+        await sendMax(
+          `Гаражный учёт: автомобиль ${order.auto} готов к выдаче (${dateRu(order.date)}).`
+        );
+        app.toast('Уведомление о готовности отправлено в MAX');
+      } catch (e) {
+        app.toast(errorText(e), 'error');
+      } finally {
+        btn.disabled = false;
+      }
+      return;
+    }
     if (mode === 'archive') return;
     if (btn.dataset.action === 'edit') {
       openForm(app, order);
@@ -241,6 +256,9 @@ function orderCard(order, archivedView) {
   const photoButton = `<button class="btn btn-ghost btn-sm" type="button" data-action="photos">📷 ${
     photoCount || 'Фото'
   }</button>`;
+  const maxButton = isMaxConfigured()
+    ? '<button class="btn btn-ghost btn-sm" type="button" data-action="max">MAX: готово</button>'
+    : '';
   return `
     <article class="order-card${archivedView ? ' archived' : ''}" data-id="${order.id}">
       <div class="order-top">
@@ -274,6 +292,7 @@ function orderCard(order, archivedView) {
              ${photoCount ? `<div class="order-actions">${photoButton}</div>` : ''}`
           : `<div class="order-actions">
               ${photoButton}
+              ${maxButton}
               <button class="btn btn-ghost btn-sm" type="button" data-action="repeat">Повторить</button>
               <button class="btn btn-ghost btn-sm" type="button" data-action="edit">Изменить</button>
               <button class="btn btn-danger btn-sm" type="button" data-action="delete">Удалить</button>

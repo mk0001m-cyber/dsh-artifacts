@@ -9,6 +9,7 @@ import {
   errorText
 } from '../format.js';
 import { renderDashboard } from './dashboard.js';
+import { isMaxConfigured, sendMax } from '../max.js';
 
 /** Работы заказа строками: названия и суммы; без общего итога. */
 function worksCell(order) {
@@ -242,7 +243,7 @@ async function renderBossReport(body, app) {
         box.innerHTML = '<div class="rate-note">Пока нет отправленных отчётов.</div>';
         return;
       }
-      const labels = { copy: 'копия', download: 'TXT', share: 'поделиться' };
+      const labels = { copy: 'копия', download: 'TXT', share: 'поделиться', max: 'MAX' };
       box.innerHTML = rows
         .map(
           (row) => `<div class="boss-history-row">
@@ -351,6 +352,11 @@ async function renderBossReport(body, app) {
               ? '<button class="btn btn-ghost" id="boss-share" type="button">Поделиться</button>'
               : ''
           }
+          ${
+            isMaxConfigured()
+              ? '<button class="btn btn-ghost" id="boss-max" type="button">Отправить в MAX</button>'
+              : ''
+          }
         </div>
         <div class="rate-note">После копирования или отправки напоминание в пятницу скроется.</div>
         <div class="section-title" style="margin-top:16px">История отправок</div>
@@ -394,6 +400,25 @@ async function renderBossReport(body, app) {
           } catch (e) {
             if (e && e.name === 'AbortError') return;
             app.toast(errorText(e), 'error');
+          }
+        });
+      }
+
+      const maxBtn = reportBox.querySelector('#boss-max');
+      if (maxBtn) {
+        maxBtn.addEventListener('click', async () => {
+          maxBtn.disabled = true;
+          maxBtn.textContent = 'Отправка…';
+          try {
+            await sendMax(bossReportText(report));
+            await markWeeklyReportSent(app);
+            await remember(report, 'max');
+            app.toast('Отчёт отправлен в MAX');
+          } catch (e) {
+            app.toast(errorText(e), 'error');
+          } finally {
+            maxBtn.disabled = false;
+            maxBtn.textContent = 'Отправить в MAX';
           }
         });
       }

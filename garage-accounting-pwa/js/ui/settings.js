@@ -29,6 +29,7 @@ import {
   hasRecoveryCode,
   setRecoveryCode
 } from '../pin.js';
+import { getMaxConfig, saveMaxConfig, isMaxConfigured, sendMax } from '../max.js';
 
 export async function render(root, app) {
   const settings = app.state.settings;
@@ -168,6 +169,42 @@ export async function render(root, app) {
             6. Скопируй Client ID сюда и нажми «Подключить Google».<br><br>
             Приложение запрашивает только доступ к файлам, которые создало само
             (<code>drive.file</code>). Данные хранятся в вашем Google Drive.
+          </div>
+        </details>
+      </section>
+
+      <section class="card">
+        <div class="card-title">MAX</div>
+        <div class="rate-note" style="margin-top:0">
+          Отправка отчёта и уведомлений в мессенджер MAX. Токен бота хранится не в приложении,
+          а в небольшом прокси Cloudflare Worker. Укажите адрес прокси и секрет.
+        </div>
+        <label class="field" style="margin-top:10px">
+          <span>URL прокси Worker</span>
+          <input id="max-url" type="url" autocomplete="off" placeholder="https://....workers.dev" value="${escHtml(
+            getMaxConfig().proxyUrl
+          )}">
+        </label>
+        <label class="field" style="margin-top:8px">
+          <span>Секрет прокси</span>
+          <input id="max-secret" type="password" autocomplete="off" value="${escHtml(
+            getMaxConfig().secret
+          )}">
+        </label>
+        <div class="data-actions" style="margin-top:10px">
+          <button class="btn btn-primary btn-block" id="max-save" type="button">Сохранить MAX</button>
+          <button class="btn btn-ghost btn-block" id="max-test" type="button">Отправить тест</button>
+        </div>
+        <div id="max-status" class="backup-status" style="margin-top:10px"></div>
+        <details class="drive-help">
+          <summary>Как подключить MAX</summary>
+          <div class="rate-note">
+            1. Создайте бота MAX и получите токен.<br>
+            2. Создайте Cloudflare Worker и вставьте код из файла <b>max-worker.js</b>
+            (доступен рядом с приложением).<br>
+            3. Задайте переменные <b>MAX_TOKEN</b>, <b>MAX_SECRET</b>, <b>MAX_CHAT_ID</b>.<br>
+            4. Добавьте Cron Trigger <b>0 3 * * 4,5</b> для напоминаний в четверг/пятницу.<br>
+            5. Вставьте адрес Worker и тот же секрет сюда.
           </div>
         </details>
       </section>
@@ -443,6 +480,41 @@ export async function render(root, app) {
       app.toast(errorText(e), 'error');
     }
   });
+
+  const maxUrlInput = root.querySelector('#max-url');
+  const maxSecretInput = root.querySelector('#max-secret');
+  const maxStatusEl = root.querySelector('#max-status');
+  const maxTestBtn = root.querySelector('#max-test');
+
+  function renderMaxStatus() {
+    const configured = isMaxConfigured();
+    maxStatusEl.textContent = configured
+      ? 'MAX настроен: можно отправлять отчёт и уведомления.'
+      : 'MAX не настроен.';
+    maxTestBtn.disabled = !configured;
+  }
+
+  root.querySelector('#max-save').addEventListener('click', () => {
+    saveMaxConfig({ proxyUrl: maxUrlInput.value, secret: maxSecretInput.value });
+    renderMaxStatus();
+    app.toast('Настройки MAX сохранены');
+  });
+
+  maxTestBtn.addEventListener('click', async () => {
+    maxTestBtn.disabled = true;
+    maxTestBtn.textContent = 'Отправка…';
+    try {
+      await sendMax('Гаражный учёт: проверка связи с MAX.');
+      app.toast('Тестовое сообщение отправлено в MAX');
+    } catch (e) {
+      app.toast(errorText(e), 'error');
+    } finally {
+      maxTestBtn.disabled = false;
+      maxTestBtn.textContent = 'Отправить тест';
+    }
+  });
+
+  renderMaxStatus();
 
   const pinStatusEl = root.querySelector('#pin-status');
   const pinCurrent = root.querySelector('#pin-current');
