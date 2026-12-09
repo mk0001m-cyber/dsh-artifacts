@@ -42,6 +42,12 @@
       <input id="lock-pin" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="6"
              autocomplete="off" aria-label="PIN-код">
       <button class="btn btn-primary btn-block" id="lock-submit" type="button">Открыть</button>
+      <button class="btn btn-ghost btn-block hidden" id="lock-bio" type="button">Войти по отпечатку / Face ID</button>
+      <button class="btn btn-ghost btn-block" id="lock-forgot" type="button">Забыли PIN?</button>
+      <div id="lock-recovery-box" class="hidden">
+        <input id="lock-recovery" type="text" autocomplete="off" placeholder="Резервный код" aria-label="Резервный код">
+        <button class="btn btn-ghost btn-block" id="lock-recovery-submit" type="button">Восстановить доступ</button>
+      </div>
       <div id="lock-error" class="lock-error" role="alert"></div>
     </div>
   </div>
@@ -66,7 +72,7 @@
       <div class="header-actions">
         <span class="net-indicator online" id="net-indicator" title="Онлайн" aria-label="Онлайн"></span>
         <button class="drive-indicator hidden" id="drive-indicator" type="button" aria-label="Google Drive" title="Google Drive">☁</button>
-        <span class="app-version">v1.15.1</span>
+        <span class="app-version">v1.16.0</span>
       </div>
     </header>
 

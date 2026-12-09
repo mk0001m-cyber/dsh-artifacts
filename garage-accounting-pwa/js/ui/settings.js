@@ -14,7 +14,21 @@ import {
   getDriveLog,
   clearDriveLog
 } from '../drive.js';
-import { isPinEnabled, setPin, verifyPin, disablePin, lockPin } from '../pin.js';
+import {
+  isPinEnabled,
+  setPin,
+  verifyPin,
+  disablePin,
+  lockPin,
+  getPinTimeout,
+  setPinTimeout,
+  isBiometricRegistered,
+  biometricAvailable,
+  registerBiometric,
+  removeBiometric,
+  hasRecoveryCode,
+  setRecoveryCode
+} from '../pin.js';
 
 export async function render(root, app) {
   const settings = app.state.settings;
@@ -162,6 +176,17 @@ export async function render(root, app) {
         <div class="card-title">Безопасность</div>
         <div id="pin-status" class="backup-status">Проверка…</div>
         <label class="field" style="margin-top:10px">
+          <span>Автоблокировка</span>
+          <select id="pin-timeout">
+            <option value="-1">Не блокировать</option>
+            <option value="0">При сворачивании</option>
+            <option value="1">Через 1 минуту</option>
+            <option value="5">Через 5 минут</option>
+            <option value="15">Через 15 минут</option>
+            <option value="30">Через 30 минут</option>
+          </select>
+        </label>
+        <label class="field" style="margin-top:10px">
           <span>Текущий PIN (если включён)</span>
           <input id="pin-current" type="password" inputmode="numeric" maxlength="6" autocomplete="off">
         </label>
@@ -171,6 +196,8 @@ export async function render(root, app) {
         </div>
         <div class="data-actions" style="margin-top:10px">
           <button class="btn btn-primary btn-block" id="pin-save" type="button">Включить PIN</button>
+          <button class="btn btn-ghost btn-block" id="pin-biometric" type="button">Включить биометрию</button>
+          <button class="btn btn-ghost btn-block" id="pin-recovery" type="button">Создать резервный код</button>
           <button class="btn btn-ghost btn-block" id="pin-disable" type="button">Отключить PIN</button>
           <button class="btn btn-ghost btn-block" id="pin-lock" type="button">🔒 Заблокировать сейчас</button>
         </div>
@@ -413,12 +440,19 @@ export async function render(root, app) {
   const pinSaveBtn = root.querySelector('#pin-save');
   const pinDisableBtn = root.querySelector('#pin-disable');
   const pinLockBtn = root.querySelector('#pin-lock');
+  const pinTimeoutInput = root.querySelector('#pin-timeout');
+  const pinBioBtn = root.querySelector('#pin-biometric');
+  const pinRecoveryBtn = root.querySelector('#pin-recovery');
 
   function paintPinState() {
     const enabled = isPinEnabled();
+    const bio = isBiometricRegistered();
     pinStatusEl.textContent = enabled
-      ? 'PIN включён. При открытии приложения потребуется код.'
+      ? `PIN включён.${bio ? ' Биометрия подключена.' : ''}${
+          hasRecoveryCode() ? ' Резервный код задан.' : ''
+        }`
       : 'PIN не установлен.';
+    pinTimeoutInput.value = String(getPinTimeout());
     pinCurrent.disabled = !enabled;
     pinCurrent.value = '';
     pinNew.value = '';
@@ -426,6 +460,12 @@ export async function render(root, app) {
     pinSaveBtn.textContent = enabled ? 'Сменить PIN' : 'Включить PIN';
     pinDisableBtn.disabled = !enabled;
     pinLockBtn.disabled = !enabled;
+    pinBioBtn.disabled = !enabled;
+    pinBioBtn.textContent = bio ? 'Отключить биометрию' : 'Включить биометрию';
+    pinRecoveryBtn.disabled = !enabled;
+    pinRecoveryBtn.textContent = hasRecoveryCode()
+      ? 'Новый резервный код'
+      : 'Создать резервный код';
   }
 
   async function checkCurrentPin() {
@@ -467,6 +507,53 @@ export async function render(root, app) {
       app.toast(errorText(e), 'error');
     } finally {
       pinSaveBtn.disabled = false;
+    }
+  });
+
+  pinTimeoutInput.addEventListener('change', () => {
+    setPinTimeout(pinTimeoutInput.value);
+    app.toast('Настройка автоблокировки сохранена');
+  });
+
+  pinBioBtn.addEventListener('click', async () => {
+    if (!isPinEnabled()) return;
+    pinBioBtn.disabled = true;
+    try {
+      if (isBiometricRegistered()) {
+        removeBiometric();
+        paintPinState();
+        app.toast('Биометрия отключена');
+        return;
+      }
+      if (!(await biometricAvailable())) {
+        app.toast('Биометрия на этом устройстве недоступна', 'error');
+        return;
+      }
+      await registerBiometric();
+      paintPinState();
+      app.toast('Биометрия включена — теперь можно входить по отпечатку/Face ID');
+    } catch (e) {
+      app.toast(errorText(e), 'error');
+    } finally {
+      pinBioBtn.disabled = !isPinEnabled();
+    }
+  });
+
+  pinRecoveryBtn.addEventListener('click', async () => {
+    if (!isPinEnabled()) return;
+    pinRecoveryBtn.disabled = true;
+    try {
+      const code = await setRecoveryCode();
+      await app.alert('Резервный код', [
+        'Сохраните этот код в надёжном месте. Он показывается один раз.',
+        `Код: ${code}`,
+        'С его помощью можно отключить PIN, если код забыт.'
+      ]);
+      paintPinState();
+    } catch (e) {
+      app.toast(errorText(e), 'error');
+    } finally {
+      pinRecoveryBtn.disabled = !isPinEnabled();
     }
   });
 
@@ -877,7 +964,7 @@ export async function render(root, app) {
         `zakazy-${todayISO()}.csv`,
         ['Дата', 'Автомобиль', 'Год', 'Работы (детали)', 'Патроны, ₽', 'Доноры, ₽', 'Итого, ₽', 'Архив'],
         orders.map((o) => [
-          o.date,
+          dateRu(o.date),
           o.auto,
           o.car_year || '',
           (o.works || []).map((w) => `${w.name} — ${csvNum(w.cost)}`).join('; '),
@@ -920,7 +1007,7 @@ export async function render(root, app) {
         `zarplaty-${todayISO()}.csv`,
         ['Период', 'Начислено, ₽', 'Аренда, ₽', 'Выплачено, ₽', 'К выплате, ₽', 'Создан'],
         receipts.map((r) => [
-          `${r.period_start} - ${r.period_end}`,
+          `${dateRu(r.period_start)} - ${dateRu(r.period_end)}`,
           csvNum(r.accrued),
           csvNum(r.rent_amount),
           csvNum(r.paid_amount),

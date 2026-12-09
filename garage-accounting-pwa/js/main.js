@@ -2,7 +2,24 @@ import { call } from './db.js';
 import { escHtml, errorText, todayISO } from './format.js';
 import { openOrderForm } from './ui/order-form.js';
 import { markDriveDirty, scheduleDrivePush, autoDriveSync, renderDriveIndicator } from './drive.js';
-import { isPinEnabled, isPinUnlocked, verifyPin, markPinUnlocked } from './pin.js';
+import {
+  isPinEnabled,
+  isPinUnlocked,
+  verifyPin,
+  markPinUnlocked,
+  lockPin,
+  touchPin,
+  isPinIdleExpired,
+  getPinTimeout,
+  getPinBlockRemaining,
+  recordPinFailure,
+  clearPinFailures,
+  isBiometricRegistered,
+  verifyBiometric,
+  hasRecoveryCode,
+  verifyRecoveryCode,
+  disablePin
+} from './pin.js';
 import * as ordersView from './ui/orders.js';
 import * as stockView from './ui/stock.js';
 import * as purchasesView from './ui/purchases.js';
@@ -10,7 +27,7 @@ import * as moneyView from './ui/money.js';
 import * as pricesView from './ui/prices.js';
 import * as settingsView from './ui/settings.js';
 
-const APP_VERSION = '1.15.1 · этап 4';
+const APP_VERSION = '1.16.0 · этап 4';
 
 const views = {
   orders: ordersView,
@@ -420,6 +437,11 @@ function showLock(onUnlock) {
   const input = document.getElementById('lock-pin');
   const button = document.getElementById('lock-submit');
   const error = document.getElementById('lock-error');
+  const bioButton = document.getElementById('lock-bio');
+  const forgotButton = document.getElementById('lock-forgot');
+  const recoveryBox = document.getElementById('lock-recovery-box');
+  const recoveryInput = document.getElementById('lock-recovery');
+  const recoveryButton = document.getElementById('lock-recovery-submit');
   if (!screen || !input || !button) {
     onUnlock();
     return;
@@ -427,9 +449,24 @@ function showLock(onUnlock) {
   screen.classList.remove('hidden');
   input.value = '';
   error.textContent = '';
+  if (bioButton) bioButton.classList.toggle('hidden', !isBiometricRegistered());
+  if (recoveryBox) recoveryBox.classList.add('hidden');
   setTimeout(() => input.focus(), 60);
 
+  const unlock = () => {
+    markPinUnlocked();
+    clearPinFailures();
+    screen.classList.add('hidden');
+    input.value = '';
+    onUnlock();
+  };
+
   const submit = async () => {
+    const remaining = getPinBlockRemaining();
+    if (remaining > 0) {
+      error.textContent = `Слишком много попыток. Подождите ${remaining} с.`;
+      return;
+    }
     const pin = input.value.trim();
     if (!/^\d{4,6}$/.test(pin)) {
       error.textContent = 'Введите 4–6 цифр';
@@ -441,13 +478,13 @@ function showLock(onUnlock) {
     try {
       const ok = await verifyPin(pin);
       if (ok) {
-        markPinUnlocked();
-        screen.classList.add('hidden');
-        input.value = '';
-        onUnlock();
+        unlock();
         return;
       }
-      error.textContent = 'Неверный PIN';
+      const wait = recordPinFailure();
+      error.textContent = wait
+        ? `Слишком много попыток. Подождите ${wait} с.`
+        : 'Неверный PIN';
       input.value = '';
       input.focus();
     } catch (e) {
@@ -462,6 +499,85 @@ function showLock(onUnlock) {
   input.onkeydown = (event) => {
     if (event.key === 'Enter') submit();
   };
+
+  if (bioButton) {
+    bioButton.onclick = async () => {
+      bioButton.disabled = true;
+      error.textContent = '';
+      try {
+        const ok = await verifyBiometric();
+        if (ok) unlock();
+      } catch (e) {
+        if (!e || e.name !== 'NotAllowedError') error.textContent = errorText(e);
+      } finally {
+        bioButton.disabled = false;
+      }
+    };
+  }
+
+  if (forgotButton) {
+    forgotButton.onclick = () => {
+      if (!hasRecoveryCode()) {
+        error.textContent = 'Резервный код не настроен. Можно очистить данные сайта, но база будет потеряна.';
+        return;
+      }
+      recoveryBox.classList.remove('hidden');
+      error.textContent = '';
+      recoveryInput.focus();
+    };
+  }
+
+  if (recoveryButton) {
+    recoveryButton.onclick = async () => {
+      if (!(await verifyRecoveryCode(recoveryInput.value))) {
+        error.textContent = 'Неверный резервный код';
+        recoveryInput.value = '';
+        recoveryInput.focus();
+        return;
+      }
+      disablePin();
+      screen.classList.add('hidden');
+      toast('PIN отключён по резервному коду. Задайте новый в настройках.');
+      onUnlock();
+    };
+    recoveryInput.onkeydown = (event) => {
+      if (event.key === 'Enter') recoveryButton.click();
+    };
+  }
+}
+
+function setupPinAutoLock() {
+  let hiddenAt = 0;
+  const activity = () => {
+    if (isPinUnlocked()) touchPin();
+  };
+  for (const event of ['click', 'keydown', 'touchstart', 'scroll']) {
+    document.addEventListener(event, activity, { passive: true, capture: true });
+  }
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) {
+      hiddenAt = Date.now();
+      document.body.classList.add('app-hidden');
+      return;
+    }
+    document.body.classList.remove('app-hidden');
+    if (!isPinEnabled() || !isPinUnlocked()) return;
+    const timeout = getPinTimeout();
+    if (
+      timeout === 0 ||
+      (timeout > 0 && hiddenAt && Date.now() - hiddenAt >= timeout * 60000)
+    ) {
+      lockPin();
+      location.reload();
+    }
+  });
+  setInterval(() => {
+    if (!isPinEnabled() || !isPinUnlocked()) return;
+    if (isPinIdleExpired()) {
+      lockPin();
+      location.reload();
+    }
+  }, 15000);
 }
 
 let appStarted = false;
@@ -611,6 +727,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
   setupInstallBanner();
   setupNetworkStatus();
+  setupPinAutoLock();
 
   if (isPinEnabled() && !isPinUnlocked()) showLock(startApp);
   else startApp();

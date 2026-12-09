@@ -162,6 +162,10 @@ a { color: var(--primary); }
   text-align: center;
 }
 .lock-error { min-height: 18px; margin-top: 8px; color: var(--red); font-size: 12px; }
+.lock-card #lock-bio, .lock-card #lock-forgot { margin-top: 8px; }
+.lock-card #lock-recovery-box { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--border); }
+.lock-card #lock-recovery { font-size: 16px; letter-spacing: 2px; text-transform: uppercase; }
+body.app-hidden #app { filter: blur(14px); }
 .header-actions { display: flex; align-items: center; gap: 6px; }
 .drive-indicator {
   width: 28px;
