@@ -6,8 +6,8 @@
       "title": "Гаражный учёт — PWA (этапы 1–4)",
       "kind": "html",
       "createdAt": "2026-12-05T16:16:33.175Z",
-      "updatedAt": "2026-12-09T16:47:53.547Z",
-      "rev": 37,
+      "updatedAt": "2026-12-09T16:51:52.024Z",
+      "rev": 38,
       "files": [
         "README.md",
         "css/styles.css",
@@ -49,7 +49,7 @@
         "vendor/wa-sqlite/src/sqlite-api.js",
         "vendor/wa-sqlite/src/sqlite-constants.js"
       ],
-      "description": "1.18.0 — интеграция MAX через Cloudflare Worker: отчёт, уведомление о готовности, cron-напоминания."
+      "description": "1.19.0 — шифрование резервной копии Google Drive паролем (AES-GCM, PBKDF2)."
     }
   },
   "tombstones": [

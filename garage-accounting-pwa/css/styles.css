@@ -814,6 +814,7 @@ label.field > span { font-size: 11px; font-weight: 700; color: var(--muted); tex
 .drive-log-row span, .drive-log-row small { color: var(--muted); font-size: 11px; }
 .drive-log-row.bad { border-color: rgba(255, 107, 107, 0.45); }
 .drive-log-row.bad b { color: var(--red); }
+.drive-encryption { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--border); }
 
 .kpi-row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 10px 0; }
 .kpi {
