@@ -1274,6 +1274,16 @@ label.field > span { font-size: 11px; font-weight: 700; color: var(--muted); tex
 .verify-row.ok { border-color: rgba(46, 204, 113, 0.35); }
 .verify-row.bad { border-color: rgba(255, 107, 107, 0.5); }
 .verify-row.bad span { color: var(--red); }
+.trash-list, .audit-list { display: flex; flex-direction: column; gap: 6px; }
+.trash-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 8px 0; border-bottom: 1px solid var(--border); font-size: 12px; }
+.trash-row > div:first-child { flex: 1 1 180px; display: flex; flex-direction: column; gap: 2px; }
+.trash-row b { font-size: 12px; }
+.trash-row span { color: var(--muted); font-size: 11px; }
+.trash-actions { display: flex; gap: 4px; margin-left: auto; }
+.audit-row { display: flex; flex-direction: column; gap: 1px; padding: 6px 0; border-bottom: 1px solid var(--border); font-size: 12px; }
+.audit-row:last-child { border-bottom: 0; }
+.audit-row b { font-size: 11.5px; }
+.audit-row span { color: var(--muted); font-size: 11px; }
 
 .update-banner {
   position: fixed;

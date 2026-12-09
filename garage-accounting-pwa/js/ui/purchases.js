@@ -77,15 +77,15 @@ function formatRate(value) {
 
 async function removePurchaseItem(app, purchase) {
   const ok = await app.confirm(
-    'Удалить закупку?',
-    `${purchase.name}\n${dateRu(purchase.date)} · ${qtyFmt(purchase.qty)} × ${usd(purchase.price_usd)}\nСклад будет пересчитан по остальным закупкам и заказам.`,
-    { confirmLabel: 'Удалить', danger: true }
+    'Переместить закупку в корзину?',
+    `${purchase.name}\n${dateRu(purchase.date)} · ${qtyFmt(purchase.qty)} × ${usd(purchase.price_usd)}\nЗакупку можно восстановить в «Настройки → Корзина». Склад будет пересчитан.`,
+    { confirmLabel: 'В корзину', danger: true }
   );
   if (!ok) return;
   try {
     const result = await call('purchases.remove', { id: purchase.id });
     await app.refresh();
-    app.toast('Закупка удалена');
+    app.toast('Закупка перемещена в корзину');
     if (result && result.warnings && result.warnings.length) {
       await app.alert('Обратите внимание', result.warnings);
     }

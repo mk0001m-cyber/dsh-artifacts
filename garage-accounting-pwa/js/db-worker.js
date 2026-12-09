@@ -9,7 +9,7 @@
 import SQLiteESMFactory from '../vendor/wa-sqlite/dist/wa-sqlite-async.js';
 import * as SQLite from '../vendor/wa-sqlite/src/sqlite-api.js';
 import { OPFSAnyContextVFS } from '../vendor/wa-sqlite/src/OPFSAnyContextVFS.js';
-import { SCHEMA_VERSION, DEFAULT_SETTINGS, DDL, DDL_V2, DDL_V3, DDL_V4, DDL_V5 } from './schema.js';
+import { SCHEMA_VERSION, DEFAULT_SETTINGS, DDL, DDL_V2, DDL_V3, DDL_V4, DDL_V5, DDL_V6 } from './schema.js';
 import { round2, num } from './money.js';
 import { foldName } from './names.js';
 import {
@@ -170,6 +170,21 @@ async function migrate() {
       throw e;
     }
   }
+  if (version < 6) {
+    await run('BEGIN');
+    try {
+      await run(DDL_V6);
+      await run('PRAGMA user_version = 6');
+      await run('COMMIT');
+    } catch (e) {
+      try {
+        await run('ROLLBACK');
+      } catch (_) {
+        /* ignore */
+      }
+      throw e;
+    }
+  }
   // Новые ключи настроек появляются и в уже существующей базе.
   for (const [key, value] of Object.entries(DEFAULT_SETTINGS)) {
     await run('INSERT OR IGNORE INTO settings(key, value) VALUES(?, ?)', [key, value]);
@@ -285,6 +300,29 @@ async function setSetting(key, value) {
   await run('INSERT OR REPLACE INTO settings(key, value) VALUES(?, ?)', [key, String(value)]);
 }
 
+async function audit(entity, entityId, action, details = '') {
+  await run(
+    'INSERT INTO audit_log(entity, entity_id, action, details, created_at) VALUES(?, ?, ?, ?, ?)',
+    [entity, Number(entityId) || 0, action, String(details || '').slice(0, 500), new Date().toISOString()]
+  );
+}
+
+async function listAudit(limit = 60) {
+  const max = Math.min(200, Math.max(1, Number(limit) || 60));
+  const rows = await all(
+    'SELECT id, entity, entity_id, action, details, created_at FROM audit_log ORDER BY id DESC LIMIT ?',
+    [max]
+  );
+  return rows.map((r) => ({
+    id: r.id,
+    entity: r.entity,
+    entityId: Number(r.entity_id),
+    action: r.action,
+    details: r.details,
+    createdAt: r.created_at
+  }));
+}
+
 /**
  * Курс берётся только из закупок: последняя закупка на дату или раньше,
  * иначе первая известная закупка, иначе 92.
@@ -292,17 +330,21 @@ async function setSetting(key, value) {
 async function getRateForDate(value) {
   const day = normalizeDay(value);
   const before = await one(
-    'SELECT rate FROM purchases WHERE date <= ? ORDER BY date DESC, id DESC LIMIT 1',
+    'SELECT rate FROM purchases WHERE deleted_at IS NULL AND date <= ? ORDER BY date DESC, id DESC LIMIT 1',
     [day]
   );
   if (before) return Number(before.rate) || 92;
-  const first = await one('SELECT rate FROM purchases ORDER BY date ASC, id ASC LIMIT 1');
+  const first = await one(
+    'SELECT rate FROM purchases WHERE deleted_at IS NULL ORDER BY date ASC, id ASC LIMIT 1'
+  );
   if (first) return Number(first.rate) || 92;
   return Number(DEFAULT_SETTINGS.usd_rate) || 92;
 }
 
 async function getCurrentRate() {
-  const last = await one('SELECT rate FROM purchases ORDER BY date DESC, id DESC LIMIT 1');
+  const last = await one(
+    'SELECT rate FROM purchases WHERE deleted_at IS NULL ORDER BY date DESC, id DESC LIMIT 1'
+  );
   return last ? Number(last.rate) || 92 : 92;
 }
 
@@ -462,7 +504,12 @@ async function applyStockDelta(oldItems, newItems) {
 /* ------------------------------------------------------------------ */
 
 async function listOrders(mode = 'active') {
-  const where = mode === 'all' ? '1 = 1' : mode === 'archived' ? 'o.archived = 1' : 'o.archived = 0';
+  const where =
+    mode === 'all'
+      ? 'o.deleted_at IS NULL'
+      : mode === 'archived'
+        ? 'o.deleted_at IS NULL AND o.archived = 1'
+        : 'o.deleted_at IS NULL AND o.archived = 0';
   const rows = await all(`
     SELECT o.id, o.date, o.auto, o.car_year, o.donor_sum, o.rate, o.archived, o.created_at,
       COALESCE((SELECT SUM(w.cost) FROM order_works w WHERE w.order_id = o.id), 0) AS works_sum,
@@ -549,9 +596,101 @@ async function listReports(limit = 30) {
   }));
 }
 
+async function listTrash() {
+  const orders = await all(
+    `SELECT o.id, o.date, o.auto, o.car_year, o.deleted_at,
+       COALESCE((SELECT SUM(w.cost) FROM order_works w WHERE w.order_id = o.id), 0) AS works_sum,
+       (SELECT COUNT(*) FROM order_photos p WHERE p.order_id = o.id) AS photo_count
+     FROM orders o WHERE o.deleted_at IS NOT NULL ORDER BY o.deleted_at DESC, o.id DESC`
+  );
+  const purchases = await all(
+    `SELECT id, date, name, qty, total_usd, rate, deleted_at
+     FROM purchases WHERE deleted_at IS NOT NULL ORDER BY deleted_at DESC, id DESC`
+  );
+  return {
+    orders: orders.map((o) => ({
+      id: o.id,
+      date: o.date,
+      auto: o.auto,
+      carYear: o.car_year,
+      worksSum: round2(o.works_sum),
+      photoCount: Number(o.photo_count) || 0,
+      deletedAt: o.deleted_at
+    })),
+    purchases: purchases.map((p) => ({
+      id: p.id,
+      date: p.date,
+      name: p.name,
+      qty: Number(p.qty),
+      fullRub: round2(Number(p.total_usd) * Number(p.rate)),
+      deletedAt: p.deleted_at
+    }))
+  };
+}
+
+async function restoreTrash(kind, id) {
+  const type = String(kind || '');
+  const numericId = Number(id);
+  if (!numericId) throw new Error('Некорректная запись');
+  return tx(async () => {
+    if (type === 'order') {
+      const row = await one('SELECT id, date, auto FROM orders WHERE id = ? AND deleted_at IS NOT NULL', [
+        numericId
+      ]);
+      if (!row) throw new Error('Заказ в корзине не найден');
+      await run('UPDATE orders SET deleted_at = NULL WHERE id = ?', [numericId]);
+      await rebuildStock();
+      await audit('order', numericId, 'restore', `${row.date} · ${row.auto}`);
+      return { kind: type, id: numericId };
+    }
+    if (type === 'purchase') {
+      const row = await one(
+        'SELECT id, date, name FROM purchases WHERE id = ? AND deleted_at IS NOT NULL',
+        [numericId]
+      );
+      if (!row) throw new Error('Закупка в корзине не найдена');
+      await run('UPDATE purchases SET deleted_at = NULL WHERE id = ?', [numericId]);
+      await rebuildStock();
+      await audit('purchase', numericId, 'restore', `${row.date} · ${row.name}`);
+      return { kind: type, id: numericId };
+    }
+    throw new Error('Неизвестный тип записи');
+  });
+}
+
+async function purgeTrash(kind, id) {
+  const type = String(kind || '');
+  const numericId = Number(id);
+  if (!numericId) throw new Error('Некорректная запись');
+  return tx(async () => {
+    if (type === 'order') {
+      const row = await one('SELECT id, date, auto FROM orders WHERE id = ? AND deleted_at IS NOT NULL', [
+        numericId
+      ]);
+      if (!row) throw new Error('Заказ в корзине не найден');
+      await run('DELETE FROM orders WHERE id = ?', [numericId]);
+      await rebuildStock();
+      await audit('order', numericId, 'purge', `${row.date} · ${row.auto}`);
+      return { kind: type, id: numericId };
+    }
+    if (type === 'purchase') {
+      const row = await one(
+        'SELECT id, date, name FROM purchases WHERE id = ? AND deleted_at IS NOT NULL',
+        [numericId]
+      );
+      if (!row) throw new Error('Закупка в корзине не найдена');
+      await run('DELETE FROM purchases WHERE id = ?', [numericId]);
+      await rebuildStock();
+      await audit('purchase', numericId, 'purge', `${row.date} · ${row.name}`);
+      return { kind: type, id: numericId };
+    }
+    throw new Error('Неизвестный тип записи');
+  });
+}
+
 async function getOrder(orderId) {
   const order = await one(
-    'SELECT id, date, auto, car_year, donor_sum, rate, created_at FROM orders WHERE id = ?',
+    'SELECT id, date, auto, car_year, donor_sum, rate, created_at FROM orders WHERE id = ? AND deleted_at IS NULL',
     [orderId]
   );
   if (!order) throw new Error('Заказ не найден');
@@ -618,7 +757,7 @@ async function addOrderPhotoToOrder(payload) {
   const p = payload || {};
   const orderId = Number(p.orderId);
   const kind = p.kind === 'main' ? 'main' : 'extra';
-  const exists = await one('SELECT id FROM orders WHERE id = ?', [orderId]);
+  const exists = await one('SELECT id FROM orders WHERE id = ? AND deleted_at IS NULL', [orderId]);
   if (!exists) throw new Error('Заказ не найден');
   return tx(async () => {
     if (kind === 'extra') {
@@ -765,6 +904,7 @@ async function createOrder(payload) {
     }
     await saveOrderPhotos(id, p);
     const warnings = await applyStockDelta([], p.items);
+    await audit('order', id, 'create', `${p.date} · ${p.auto}`);
     return { id, rate, warnings };
   });
 }
@@ -801,18 +941,24 @@ async function updateOrder(orderId, payload) {
       );
     }
     const warnings = await applyStockDelta(oldItems, p.items);
+    await audit('order', orderId, 'update', `${p.date} · ${p.auto}`);
     return { id: orderId, rate, warnings };
   });
 }
 
 async function deleteOrder(orderId) {
-  const existing = await one('SELECT id FROM orders WHERE id = ?', [orderId]);
+  const existing = await one('SELECT id, date, auto FROM orders WHERE id = ? AND deleted_at IS NULL', [
+    orderId
+  ]);
   if (!existing) throw new Error('Заказ не найден');
   return tx(async () => {
-    const oldItems = await getOrderItems(orderId);
-    await run('DELETE FROM orders WHERE id = ?', [orderId]);
-    const warnings = await applyStockDelta(oldItems, []);
-    return { warnings };
+    await run('UPDATE orders SET deleted_at = ? WHERE id = ?', [
+      new Date().toISOString(),
+      orderId
+    ]);
+    await rebuildStock();
+    await audit('order', orderId, 'delete', `${existing.date} · ${existing.auto} → корзина`);
+    return { warnings: [] };
   });
 }
 
@@ -822,7 +968,7 @@ async function deleteOrder(orderId) {
 
 async function listPurchases() {
   const rows = await all(
-    'SELECT id, date, name, qty, price_usd, total_usd, my_share_rub, rate FROM purchases ORDER BY date DESC, id DESC'
+    'SELECT id, date, name, qty, price_usd, total_usd, my_share_rub, rate FROM purchases WHERE deleted_at IS NULL ORDER BY date DESC, id DESC'
   );
   return rows.map((p) => ({
     id: p.id,
@@ -867,6 +1013,8 @@ async function createPurchases(payload) {
         'INSERT INTO purchases(date, name, qty, price_usd, total_usd, my_share_rub, rate) VALUES(?, ?, ?, ?, ?, ?, ?)',
         [date, pos.name, pos.qty, pos.price, total, myShare, rate]
       );
+      const purchaseId = Number(await scalar('SELECT last_insert_rowid() AS id'));
+      await audit('purchase', purchaseId, 'create', `${date} · ${pos.name}`);
       await addStock(pos.name, pos.qty, pos.price);
     }
     return { count: positions.length, rate };
@@ -880,11 +1028,12 @@ async function createPurchases(payload) {
  */
 async function rebuildStock() {
   const purchases = await all(
-    'SELECT id, date, name, qty, price_usd FROM purchases ORDER BY date, id'
+    'SELECT id, date, name, qty, price_usd FROM purchases WHERE deleted_at IS NULL ORDER BY date, id'
   );
   const orderItems = await all(
     `SELECT o.id AS order_id, o.date, oi.id AS item_id, oi.name, oi.qty
      FROM order_items oi JOIN orders o ON o.id = oi.order_id
+     WHERE o.deleted_at IS NULL
      ORDER BY o.date, o.id, oi.id`
   );
   const adjustments = await all(
@@ -968,7 +1117,7 @@ async function rebuildStock() {
 
 async function getPurchase(id) {
   const row = await one(
-    'SELECT id, date, name, qty, price_usd, total_usd, my_share_rub, rate FROM purchases WHERE id = ?',
+    'SELECT id, date, name, qty, price_usd, total_usd, my_share_rub, rate FROM purchases WHERE id = ? AND deleted_at IS NULL',
     [id]
   );
   return row || null;
@@ -1010,6 +1159,7 @@ async function updatePurchase(id, payload) {
       [date, name, qty, price, total, myShare, rate, existing.id]
     );
     await rebuildStock();
+    await audit('purchase', existing.id, 'update', `${date} · ${name}`);
     return { id: existing.id, rate, warnings };
   });
 }
@@ -1019,8 +1169,12 @@ async function removePurchase(id) {
   if (!existing) throw new Error('Закупка не найдена');
   const warnings = await salaryPeriodWarning([existing.date]);
   return tx(async () => {
-    await run('DELETE FROM purchases WHERE id = ?', [existing.id]);
+    await run('UPDATE purchases SET deleted_at = ? WHERE id = ?', [
+      new Date().toISOString(),
+      existing.id
+    ]);
     await rebuildStock();
+    await audit('purchase', existing.id, 'delete', `${existing.date} · ${existing.name} → корзина`);
     return { warnings };
   });
 }
@@ -1085,8 +1239,8 @@ async function getLastSalaryEnd() {
 }
 
 async function getEarliestDataDate() {
-  const order = await one('SELECT MIN(date) AS d FROM orders WHERE archived = 0');
-  const purchase = await one('SELECT MIN(date) AS d FROM purchases');
+  const order = await one('SELECT MIN(date) AS d FROM orders WHERE archived = 0 AND deleted_at IS NULL');
+  const purchase = await one('SELECT MIN(date) AS d FROM purchases WHERE deleted_at IS NULL');
   const a = order && order.d ? String(order.d) : null;
   const b = purchase && purchase.d ? String(purchase.d) : null;
   if (!a) return b;
@@ -1110,7 +1264,7 @@ async function gatherSalary() {
     SELECT o.id, o.date, o.auto, o.donor_sum,
       COALESCE((SELECT SUM(w.cost) FROM order_works w WHERE w.order_id = o.id), 0) AS works_sum
     FROM orders o
-    WHERE o.archived = 0 AND o.date >= ?
+    WHERE o.archived = 0 AND o.deleted_at IS NULL AND o.date >= ?
     ORDER BY o.date, o.id
   `,
     [start]
@@ -1121,14 +1275,14 @@ async function gatherSalary() {
     SELECT w.order_id, w.name, w.cost
     FROM order_works w
     JOIN orders o ON o.id = w.order_id
-    WHERE o.archived = 0 AND o.date >= ?
+    WHERE o.archived = 0 AND o.deleted_at IS NULL AND o.date >= ?
   `,
     [start]
   );
 
   const purchaseRows = await all(
     `SELECT id, date, name, qty, price_usd, total_usd, rate
-     FROM purchases WHERE date >= ? ORDER BY date, id`,
+     FROM purchases WHERE date >= ? AND deleted_at IS NULL ORDER BY date, id`,
     [start]
   );
 
@@ -1423,9 +1577,15 @@ async function setCarryFlag(value) {
 /* ------------------------------------------------------------------ */
 
 async function getDashboardData(period) {
-  const orders = await all('SELECT id, date, auto, donor_sum FROM orders ORDER BY date, id');
-  const works = await all('SELECT order_id, name, cost FROM order_works');
-  const items = await all('SELECT order_id, name, qty, total_rub FROM order_items');
+  const orders = await all(
+    'SELECT id, date, auto, donor_sum FROM orders WHERE deleted_at IS NULL ORDER BY date, id'
+  );
+  const works = await all(
+    'SELECT w.order_id, w.name, w.cost FROM order_works w JOIN orders o ON o.id = w.order_id WHERE o.deleted_at IS NULL'
+  );
+  const items = await all(
+    'SELECT i.order_id, i.name, i.qty, i.total_rub FROM order_items i JOIN orders o ON o.id = i.order_id WHERE o.deleted_at IS NULL'
+  );
   const stock = await listStock();
   const rate = await getCurrentRate();
   return buildDashboardData({
@@ -1447,7 +1607,9 @@ function isMonthKey(value) {
 }
 
 async function listArchiveMonths() {
-  const rows = await all('SELECT date, archived FROM orders ORDER BY date');
+  const rows = await all(
+    'SELECT date, archived FROM orders WHERE deleted_at IS NULL ORDER BY date'
+  );
   const lastEnd = await getLastSalaryEnd();
   const map = new Map();
 
@@ -1489,7 +1651,10 @@ async function listArchiveMonths() {
 
 async function archiveMonth(key) {
   if (!isMonthKey(key)) throw new Error('Некорректный месяц');
-  const orders = await all('SELECT date, archived FROM orders WHERE substr(date, 1, 7) = ?', [key]);
+  const orders = await all(
+    'SELECT date, archived FROM orders WHERE substr(date, 1, 7) = ? AND deleted_at IS NULL',
+    [key]
+  );
   if (!orders.length) throw new Error('В этом месяце нет заказов');
   const active = orders.filter((order) => !Number(order.archived));
   if (!active.length) throw new Error('Месяц уже в архиве');
@@ -1501,17 +1666,24 @@ async function archiveMonth(key) {
     throw new Error('В месяце есть заказы после последнего расчёта. Сначала рассчитайте зарплату.');
   }
 
-  await run('UPDATE orders SET archived = 1 WHERE substr(date, 1, 7) = ?', [key]);
+  await run(
+    'UPDATE orders SET archived = 1 WHERE substr(date, 1, 7) = ? AND deleted_at IS NULL',
+    [key]
+  );
   return { key, count: active.length };
 }
 
 async function unarchiveMonth(key) {
   if (!isMonthKey(key)) throw new Error('Некорректный месяц');
-  const orders = await all('SELECT id FROM orders WHERE substr(date, 1, 7) = ? AND archived = 1', [
-    key
-  ]);
+  const orders = await all(
+    'SELECT id FROM orders WHERE substr(date, 1, 7) = ? AND archived = 1 AND deleted_at IS NULL',
+    [key]
+  );
   if (!orders.length) throw new Error('В этом месяце нет архивных заказов');
-  await run('UPDATE orders SET archived = 0 WHERE substr(date, 1, 7) = ?', [key]);
+  await run(
+    'UPDATE orders SET archived = 0 WHERE substr(date, 1, 7) = ? AND archived = 1 AND deleted_at IS NULL',
+    [key]
+  );
   return { key, count: orders.length };
 }
 
@@ -1956,6 +2128,10 @@ const handlers = {
   'weekly.markSent': (p) => markWeeklyReport(p && p.week),
   'reports.log': (p) => logReport(p),
   'reports.list': (p) => listReports(p && p.limit),
+  'trash.list': () => listTrash(),
+  'trash.restore': (p) => restoreTrash(p && p.kind, p && p.id),
+  'trash.purge': (p) => purgeTrash(p && p.kind, p && p.id),
+  'audit.list': (p) => listAudit(p && p.limit),
   'orders.get': (p) => getOrder(Number(p && p.id)),
   'orders.create': (p) => createOrder(p),
   'orders.update': (p) => updateOrder(Number(p && p.id), p),

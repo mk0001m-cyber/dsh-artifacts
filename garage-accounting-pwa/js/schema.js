@@ -5,7 +5,7 @@
  * (см. db-worker.js), иначе ON DELETE CASCADE не сработает.
  */
 
-export const SCHEMA_VERSION = 5;
+export const SCHEMA_VERSION = 6;
 
 export const DEFAULT_SETTINGS = {
   rent_per_month: '4000',
@@ -196,4 +196,25 @@ CREATE TABLE IF NOT EXISTS report_log (
 );
 
 CREATE INDEX IF NOT EXISTS ix_report_log_sent ON report_log(sent_at);
+`;
+
+/**
+ * Миграция v5 → v6: корзина (deleted_at) и журнал изменений.
+ */
+export const DDL_V6 = `
+ALTER TABLE orders ADD COLUMN deleted_at TEXT;
+ALTER TABLE purchases ADD COLUMN deleted_at TEXT;
+
+CREATE TABLE IF NOT EXISTS audit_log (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  entity TEXT NOT NULL,
+  entity_id INTEGER NOT NULL,
+  action TEXT NOT NULL,
+  details TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS ix_audit_log_created ON audit_log(created_at);
+CREATE INDEX IF NOT EXISTS ix_orders_deleted ON orders(deleted_at);
+CREATE INDEX IF NOT EXISTS ix_purchases_deleted ON purchases(deleted_at);
 `;

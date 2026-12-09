@@ -6,8 +6,8 @@
       "title": "Гаражный учёт — PWA (этапы 1–4)",
       "kind": "html",
       "createdAt": "2026-12-05T16:16:33.175Z",
-      "updatedAt": "2026-12-09T16:36:07.197Z",
-      "rev": 35,
+      "updatedAt": "2026-12-09T16:45:05.467Z",
+      "rev": 36,
       "files": [
         "README.md",
         "css/styles.css",
@@ -47,7 +47,7 @@
         "vendor/wa-sqlite/src/sqlite-api.js",
         "vendor/wa-sqlite/src/sqlite-constants.js"
       ],
-      "description": "1.16.0 — PIN: автоблокировка, биометрия, резервный код, задержка попыток, размытие; даты CSV в ДД.ММ.ГГГГ."
+      "description": "1.17.0 — корзина с восстановлением, пересчёт склада и журнал изменений."
     }
   },
   "tombstones": [

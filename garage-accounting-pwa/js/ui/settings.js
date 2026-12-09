@@ -209,6 +209,17 @@ export async function render(root, app) {
       </section>
 
       <section class="card">
+        <div class="card-title">Корзина</div>
+        <div id="trash-list" class="trash-list"><div class="empty" style="padding:12px 0">Загрузка…</div></div>
+        <div class="rate-note">Удалённые заказы и закупки можно восстановить. Склад пересчитывается автоматически.</div>
+      </section>
+
+      <section class="card">
+        <div class="card-title">Журнал изменений</div>
+        <div id="audit-list" class="audit-list"><div class="empty" style="padding:12px 0">Загрузка…</div></div>
+      </section>
+
+      <section class="card">
         <div class="card-title">О приложении</div>
         <div class="data-note" style="margin-top:0">
           <b>Гаражный учёт · этап 4</b><br>
@@ -575,6 +586,104 @@ export async function render(root, app) {
     lockPin();
     location.reload();
   });
+
+  const trashListEl = root.querySelector('#trash-list');
+  const auditListEl = root.querySelector('#audit-list');
+
+  async function loadTrash() {
+    try {
+      const trash = await call('trash.list');
+      if (!trash.orders.length && !trash.purchases.length) {
+        trashListEl.innerHTML = '<div class="rate-note">Корзина пуста.</div>';
+        return;
+      }
+      const rows = [
+        ...trash.orders.map(
+          (o) => `<div class="trash-row">
+            <div><b>Заказ · ${escHtml(o.auto)}</b><span>${escHtml(dateRu(o.date))} · работы ${money(
+              o.worksSum
+            )}${o.photoCount ? ` · фото ${o.photoCount}` : ''}</span></div>
+            <div class="trash-actions">
+              <button class="btn btn-sm btn-ghost" type="button" data-trash="restore" data-kind="order" data-id="${o.id}">Восстановить</button>
+              <button class="btn btn-sm btn-ghost" type="button" data-trash="purge" data-kind="order" data-id="${o.id}">Удалить</button>
+            </div>
+          </div>`
+        ),
+        ...trash.purchases.map(
+          (p) => `<div class="trash-row">
+            <div><b>Закупка · ${escHtml(p.name)}</b><span>${escHtml(dateRu(p.date))} · ${escHtml(
+              String(p.qty)
+            )} шт. · ${money(p.fullRub)}</span></div>
+            <div class="trash-actions">
+              <button class="btn btn-sm btn-ghost" type="button" data-trash="restore" data-kind="purchase" data-id="${p.id}">Восстановить</button>
+              <button class="btn btn-sm btn-ghost" type="button" data-trash="purge" data-kind="purchase" data-id="${p.id}">Удалить</button>
+            </div>
+          </div>`
+        )
+      ];
+      trashListEl.innerHTML = rows.join('');
+    } catch (e) {
+      trashListEl.innerHTML = `<div class="note err">${escHtml(errorText(e))}</div>`;
+    }
+  }
+
+  trashListEl.addEventListener('click', async (event) => {
+    const btn = event.target.closest('[data-trash]');
+    if (!btn) return;
+    const kind = btn.dataset.kind;
+    const id = Number(btn.dataset.id);
+    const action = btn.dataset.trash;
+    if (action === 'purge') {
+      const ok = await app.confirm(
+        'Удалить навсегда?',
+        'Запись исчезнет из корзины без возможности восстановления.',
+        { confirmLabel: 'Удалить навсегда', danger: true }
+      );
+      if (!ok) return;
+    }
+    btn.disabled = true;
+    try {
+      await call(action === 'purge' ? 'trash.purge' : 'trash.restore', { kind, id });
+      await app.refresh();
+      app.toast(action === 'purge' ? 'Удалено навсегда' : 'Запись восстановлена');
+    } catch (e) {
+      btn.disabled = false;
+      app.toast(errorText(e), 'error');
+    }
+  });
+
+  async function loadAudit() {
+    try {
+      const rows = await call('audit.list', { limit: 60 });
+      if (!rows.length) {
+        auditListEl.innerHTML = '<div class="rate-note">Пока нет записей.</div>';
+        return;
+      }
+      const entities = { order: 'Заказ', purchase: 'Закупка' };
+      const actions = {
+        create: 'создан',
+        update: 'изменён',
+        delete: 'в корзину',
+        restore: 'восстановлен',
+        purge: 'удалён навсегда'
+      };
+      auditListEl.innerHTML = rows
+        .map(
+          (r) => `<div class="audit-row">
+            <b>${escHtml(entities[r.entity] || r.entity)} #${r.entityId} · ${escHtml(
+              actions[r.action] || r.action
+            )}</b>
+            <span>${escHtml(dateTimeRu(r.createdAt))}${r.details ? ' · ' + escHtml(r.details) : ''}</span>
+          </div>`
+        )
+        .join('');
+    } catch (e) {
+      auditListEl.innerHTML = `<div class="note err">${escHtml(errorText(e))}</div>`;
+    }
+  }
+
+  loadTrash();
+  loadAudit();
 
   paintPinState();
   renderDriveStatus();

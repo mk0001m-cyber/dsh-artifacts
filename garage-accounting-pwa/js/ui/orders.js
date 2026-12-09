@@ -432,14 +432,15 @@ async function removeOrder(app, order) {
       )}). После удаления итоги зарплаты автоматически не пересчитаются — отмените расчёт и пересчитайте.`
     : '';
   const ok = await app.confirm(
-    'Удалить заказ?',
-    `${dateRu(order.date)} · ${order.auto}\nПатроны вернутся на склад. Действие необратимо.${calcNote}`
+    'Переместить заказ в корзину?',
+    `${dateRu(order.date)} · ${order.auto}\nЗаказ можно восстановить в «Настройки → Корзина». Патроны вернутся на склад.${calcNote}`,
+    { confirmLabel: 'В корзину' }
   );
   if (!ok) return;
   try {
     const result = await call('orders.remove', { id: order.id });
     await app.refresh();
-    app.toast('Заказ удалён');
+    app.toast('Заказ перемещён в корзину');
     if (result && result.warnings && result.warnings.length) {
       await app.alert('Склад: обратите внимание', result.warnings);
     }
