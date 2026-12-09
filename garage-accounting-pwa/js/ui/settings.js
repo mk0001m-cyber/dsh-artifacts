@@ -14,7 +14,7 @@ import {
   getDriveLog,
   clearDriveLog
 } from '../drive.js';
-import { isPinEnabled, setPin, verifyPin, disablePin } from '../pin.js';
+import { isPinEnabled, setPin, verifyPin, disablePin, lockPin } from '../pin.js';
 
 export async function render(root, app) {
   const settings = app.state.settings;
@@ -172,6 +172,7 @@ export async function render(root, app) {
         <div class="data-actions" style="margin-top:10px">
           <button class="btn btn-primary btn-block" id="pin-save" type="button">Включить PIN</button>
           <button class="btn btn-ghost btn-block" id="pin-disable" type="button">Отключить PIN</button>
+          <button class="btn btn-ghost btn-block" id="pin-lock" type="button">🔒 Заблокировать сейчас</button>
         </div>
         <div class="rate-note">
           PIN запрашивается при открытии приложения и хранится только на этом устройстве.
@@ -411,6 +412,7 @@ export async function render(root, app) {
   const pinConfirm = root.querySelector('#pin-confirm');
   const pinSaveBtn = root.querySelector('#pin-save');
   const pinDisableBtn = root.querySelector('#pin-disable');
+  const pinLockBtn = root.querySelector('#pin-lock');
 
   function paintPinState() {
     const enabled = isPinEnabled();
@@ -423,6 +425,7 @@ export async function render(root, app) {
     pinConfirm.value = '';
     pinSaveBtn.textContent = enabled ? 'Сменить PIN' : 'Включить PIN';
     pinDisableBtn.disabled = !enabled;
+    pinLockBtn.disabled = !enabled;
   }
 
   async function checkCurrentPin() {
@@ -478,6 +481,12 @@ export async function render(root, app) {
     } finally {
       pinDisableBtn.disabled = !isPinEnabled();
     }
+  });
+
+  pinLockBtn.addEventListener('click', () => {
+    if (!isPinEnabled()) return;
+    lockPin();
+    location.reload();
   });
 
   paintPinState();

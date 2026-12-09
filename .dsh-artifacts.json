@@ -6,8 +6,8 @@
       "title": "Гаражный учёт — PWA (этапы 1–4)",
       "kind": "html",
       "createdAt": "2026-12-05T16:16:33.175Z",
-      "updatedAt": "2026-12-08T18:51:49.605Z",
-      "rev": 33,
+      "updatedAt": "2026-12-09T15:31:21.804Z",
+      "rev": 34,
       "files": [
         "README.md",
         "css/styles.css",
@@ -47,7 +47,7 @@
         "vendor/wa-sqlite/src/sqlite-api.js",
         "vendor/wa-sqlite/src/sqlite-constants.js"
       ],
-      "description": "1.15.0 — история отправок отчётов и локальный PIN-код при открытии."
+      "description": "1.15.1 — PIN не запрашивается повторно при обновлении страницы в той же сессии; кнопка «Заблокировать сейчас»."
     }
   },
   "tombstones": [

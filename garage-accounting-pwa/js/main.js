@@ -2,7 +2,7 @@ import { call } from './db.js';
 import { escHtml, errorText, todayISO } from './format.js';
 import { openOrderForm } from './ui/order-form.js';
 import { markDriveDirty, scheduleDrivePush, autoDriveSync, renderDriveIndicator } from './drive.js';
-import { isPinEnabled, verifyPin } from './pin.js';
+import { isPinEnabled, isPinUnlocked, verifyPin, markPinUnlocked } from './pin.js';
 import * as ordersView from './ui/orders.js';
 import * as stockView from './ui/stock.js';
 import * as purchasesView from './ui/purchases.js';
@@ -10,7 +10,7 @@ import * as moneyView from './ui/money.js';
 import * as pricesView from './ui/prices.js';
 import * as settingsView from './ui/settings.js';
 
-const APP_VERSION = '1.15.0 · этап 4';
+const APP_VERSION = '1.15.1 · этап 4';
 
 const views = {
   orders: ordersView,
@@ -441,6 +441,7 @@ function showLock(onUnlock) {
     try {
       const ok = await verifyPin(pin);
       if (ok) {
+        markPinUnlocked();
         screen.classList.add('hidden');
         input.value = '';
         onUnlock();
@@ -611,7 +612,7 @@ document.addEventListener('DOMContentLoaded', () => {
   setupInstallBanner();
   setupNetworkStatus();
 
-  if (isPinEnabled()) showLock(startApp);
+  if (isPinEnabled() && !isPinUnlocked()) showLock(startApp);
   else startApp();
 
   if ('serviceWorker' in navigator) {

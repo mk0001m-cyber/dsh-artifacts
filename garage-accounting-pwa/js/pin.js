@@ -1,4 +1,5 @@
 const PIN_KEY = 'garage.pin.v1';
+const PIN_SESSION_KEY = 'garage.pin.unlocked';
 const ITERATIONS = 120000;
 
 function readPinRecord() {
@@ -27,6 +28,30 @@ function base64ToBytes(value) {
 
 export function isPinEnabled() {
   return !!readPinRecord();
+}
+
+export function isPinUnlocked() {
+  try {
+    return sessionStorage.getItem(PIN_SESSION_KEY) === '1';
+  } catch (_) {
+    return false;
+  }
+}
+
+export function markPinUnlocked() {
+  try {
+    sessionStorage.setItem(PIN_SESSION_KEY, '1');
+  } catch (_) {
+    /* приватный режим */
+  }
+}
+
+export function lockPin() {
+  try {
+    sessionStorage.removeItem(PIN_SESSION_KEY);
+  } catch (_) {
+    /* ignore */
+  }
 }
 
 export function isValidPin(pin) {
@@ -65,6 +90,7 @@ export async function setPin(pin) {
       created: new Date().toISOString()
     })
   );
+  lockPin();
 }
 
 export async function verifyPin(pin) {
@@ -84,4 +110,5 @@ export function disablePin() {
   } catch (_) {
     /* ignore */
   }
+  lockPin();
 }
