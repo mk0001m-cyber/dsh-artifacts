@@ -54,8 +54,8 @@ export async function render(root, app) {
   }
 
   async function loadThumb(button) {
-    if (button.dataset.loaded) return;
-    button.dataset.loaded = '1';
+    if (button.dataset.loaded || button.dataset.loading) return;
+    button.dataset.loading = '1';
     try {
       const photo = await call('order_photos.get', { id: Number(button.dataset.photoId) });
       if (!button.isConnected) return;
@@ -65,19 +65,32 @@ export async function render(root, app) {
       const img = document.createElement('img');
       img.src = url;
       img.alt = 'Фото автомобиля';
-      img.loading = 'lazy';
+      img.decoding = 'async';
+      img.onerror = () => {
+        delete button.dataset.loaded;
+        button.innerHTML = '<span>📷</span>';
+        button.title = 'Фото не загрузилось. Нажмите, чтобы открыть.';
+      };
       button.innerHTML = '';
       button.appendChild(img);
+      button.dataset.loaded = '1';
     } catch (_) {
-      /* превью не критично */
+      delete button.dataset.loaded;
+      button.innerHTML = '<span>📷</span>';
+      button.title = 'Фото не загрузилось. Нажмите, чтобы открыть.';
+    } finally {
+      delete button.dataset.loading;
     }
   }
 
   function setupThumbs() {
     const buttons = [...list.querySelectorAll('[data-photo-id]')];
     if (!buttons.length) return;
+    /* Первые карточки грузим сразу: на телефоне ленивая загрузка иногда
+       не срабатывает до прокрутки, и превью остаётся пустым. */
+    buttons.slice(0, 5).forEach((button) => loadThumb(button));
     if (!('IntersectionObserver' in window)) {
-      for (const button of buttons) loadThumb(button);
+      buttons.slice(5).forEach((button) => loadThumb(button));
       return;
     }
     thumbObserver = new IntersectionObserver(
@@ -89,9 +102,9 @@ export async function render(root, app) {
           }
         }
       },
-      { rootMargin: '200px' }
+      { rootMargin: '400px' }
     );
-    buttons.forEach((button) => thumbObserver.observe(button));
+    buttons.slice(5).forEach((button) => thumbObserver.observe(button));
   }
 
   const current = () => (mode === 'archive' ? archived || [] : activeOrders);
@@ -206,6 +219,7 @@ export async function render(root, app) {
     const order = current().find((o) => o.id === id);
     if (!order) return;
     if (btn.dataset.action === 'photos') {
+      if (btn.classList.contains('order-photo')) loadThumb(btn);
       openPhotos(app, order);
       return;
     }

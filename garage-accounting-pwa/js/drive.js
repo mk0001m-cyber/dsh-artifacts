@@ -8,8 +8,7 @@ const DIRTY_KEY = 'garage.drive.dirty';
 const TOKEN_KEY = 'garage.drive.token';
 const STATE_KEY = 'garage.drive.state';
 const LOG_KEY = 'garage.drive.log';
-const PASSWORD_KEY = 'garage.drive.password';
-const MAGIC = new TextEncoder().encode('GRGENC1');
+const LEGACY_ENCRYPTED_PREFIX = 'GRGENC1';
 const FILE_NAME = 'garage.db';
 const SCOPE = 'https://www.googleapis.com/auth/drive.file';
 
@@ -113,102 +112,8 @@ export function getDriveStatus() {
     fileId: read(FILE_KEY),
     lastSync: read(SYNC_KEY),
     dirty: read(DIRTY_KEY) === '1',
-    encrypted: hasDrivePassword(),
     state: read(STATE_KEY)
   };
-}
-
-export function hasDrivePassword() {
-  try {
-    return !!sessionStorage.getItem(PASSWORD_KEY);
-  } catch (_) {
-    return false;
-  }
-}
-
-export function setDrivePassword(password) {
-  const value = String(password || '');
-  if (value.length < 6) throw new Error('Пароль шифрования — не короче 6 символов');
-  try {
-    sessionStorage.setItem(PASSWORD_KEY, value);
-  } catch (_) {
-    throw new Error('Не удалось сохранить пароль в этой сессии');
-  }
-  renderDriveIndicator();
-}
-
-export function clearDrivePassword() {
-  try {
-    sessionStorage.removeItem(PASSWORD_KEY);
-  } catch (_) {
-    /* ignore */
-  }
-  renderDriveIndicator();
-}
-
-function drivePassword() {
-  try {
-    return sessionStorage.getItem(PASSWORD_KEY) || '';
-  } catch (_) {
-    return '';
-  }
-}
-
-function isEncryptedBytes(bytes) {
-  if (!(bytes instanceof Uint8Array) || bytes.byteLength < MAGIC.length) return false;
-  for (let i = 0; i < MAGIC.length; i += 1) {
-    if (bytes[i] !== MAGIC[i]) return false;
-  }
-  return true;
-}
-
-async function deriveDriveKey(password, salt) {
-  const key = await crypto.subtle.importKey(
-    'raw',
-    new TextEncoder().encode(password),
-    'PBKDF2',
-    false,
-    ['deriveKey']
-  );
-  return crypto.subtle.deriveKey(
-    { name: 'PBKDF2', salt, iterations: 210000, hash: 'SHA-256' },
-    key,
-    { name: 'AES-GCM', length: 256 },
-    false,
-    ['encrypt', 'decrypt']
-  );
-}
-
-export async function encryptDriveBuffer(buffer, password) {
-  const salt = crypto.getRandomValues(new Uint8Array(16));
-  const iv = crypto.getRandomValues(new Uint8Array(12));
-  const key = await deriveDriveKey(password, salt);
-  const cipher = new Uint8Array(
-    await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, buffer)
-  );
-  const out = new Uint8Array(MAGIC.length + salt.length + iv.length + cipher.length);
-  out.set(MAGIC, 0);
-  out.set(salt, MAGIC.length);
-  out.set(iv, MAGIC.length + salt.length);
-  out.set(cipher, MAGIC.length + salt.length + iv.length);
-  return out.buffer;
-}
-
-export async function decryptDriveBuffer(buffer, password) {
-  const bytes = new Uint8Array(buffer);
-  if (!isEncryptedBytes(bytes)) throw new Error('Копия в Drive не зашифрована');
-  const saltStart = MAGIC.length;
-  const ivStart = saltStart + 16;
-  const cipherStart = ivStart + 12;
-  const salt = bytes.slice(saltStart, ivStart);
-  const iv = bytes.slice(ivStart, cipherStart);
-  const cipher = bytes.slice(cipherStart);
-  try {
-    const key = await deriveDriveKey(password, salt);
-    return await crypto.subtle.decrypt({ name: 'AES-GCM', iv }, key, cipher);
-  } catch (_) {
-    throw new Error('Неверный пароль шифрования копии Drive');
-  }
 }
 
 export function setDriveState(state, message = '') {
@@ -451,9 +356,7 @@ export async function pushDrive({ force = false, automatic = false } = {}) {
       addDriveLog({ action: 'conflict', message: error.message });
       throw error;
     }
-    const password = drivePassword();
-    let buffer = await call('backup.export');
-    if (password) buffer = await encryptDriveBuffer(buffer, password);
+    const buffer = await call('backup.export');
     const fileId = read(FILE_KEY);
     const metadata = { name: FILE_NAME, mimeType: 'application/x-sqlite3' };
     const { body } = multipartBody(metadata, buffer);
@@ -492,8 +395,7 @@ export async function pushDrive({ force = false, automatic = false } = {}) {
       automatic,
       bytes: buffer.byteLength,
       fileId: file.id,
-      modifiedTime: syncAt,
-      encrypted: !!password
+      modifiedTime: syncAt
     });
     return { ...file, bytes: buffer.byteLength, syncAt };
   })();
@@ -512,18 +414,15 @@ export async function pullDrive() {
   const file = await findDriveFile();
   if (!file) throw new Error('В Google Drive нет файла garage.db');
   const response = await api(`/files/${encodeURIComponent(file.id)}?alt=media`);
-  const raw = await response.arrayBuffer();
-  const encrypted = isEncryptedBytes(new Uint8Array(raw));
-  const password = drivePassword();
-  if (encrypted && !password) {
-    throw new Error('Копия в Drive зашифрована. Введите пароль шифрования в настройках.');
+  const buffer = await response.arrayBuffer();
+  if (buffer.byteLength >= 7) {
+    const head = new TextDecoder().decode(new Uint8Array(buffer, 0, 7));
+    if (head === LEGACY_ENCRYPTED_PREFIX) {
+      throw new Error(
+        'В Google Drive лежит зашифрованная копия от версии 1.19. Шифрование удалено — загрузите новую копию из приложения.'
+      );
+    }
   }
-  if (!encrypted && password) {
-    throw new Error(
-      'В Drive лежит незашифрованная копия. Отключите шифрование или загрузите новую копию.'
-    );
-  }
-  const buffer = encrypted ? await decryptDriveBuffer(raw, password) : raw;
   const bytes = buffer.byteLength;
   await call('backup.import', { buffer }, [buffer]);
   write(FILE_KEY, file.id);
@@ -534,8 +433,7 @@ export async function pullDrive() {
     action: 'download',
     bytes,
     fileId: file.id,
-    modifiedTime: file.modifiedTime || '',
-    encrypted
+    modifiedTime: file.modifiedTime || ''
   });
   return file;
 }

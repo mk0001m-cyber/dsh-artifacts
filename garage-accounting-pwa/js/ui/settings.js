@@ -12,10 +12,7 @@ import {
   autoDriveSync,
   renderDriveIndicator,
   getDriveLog,
-  clearDriveLog,
-  setDrivePassword,
-  clearDrivePassword,
-  hasDrivePassword
+  clearDriveLog
 } from '../drive.js';
 import {
   isPinEnabled,
@@ -155,24 +152,6 @@ export async function render(root, app) {
           <button class="btn btn-ghost btn-block" id="drive-pull" type="button">⬇ Скачать из Drive</button>
           <button class="btn btn-ghost btn-block" id="drive-disconnect" type="button">Отключить Google</button>
         </div>
-        <div class="drive-encryption">
-          <div class="section-title">Шифрование копии</div>
-          <div id="drive-encrypt-status" class="backup-status">Проверка…</div>
-          <label class="field" style="margin-top:8px">
-            <span>Пароль шифрования</span>
-            <input id="drive-password" type="password" autocomplete="new-password"
-                   placeholder="Не короче 6 символов">
-          </label>
-          <div class="row" style="gap:6px;flex-wrap:wrap">
-            <button class="btn btn-ghost btn-sm" id="drive-encrypt-save" type="button">Включить шифрование</button>
-            <button class="btn btn-ghost btn-sm" id="drive-encrypt-clear" type="button">Отключить</button>
-          </div>
-          <div class="rate-note">
-            Пароль не хранится в базе и действует до закрытия браузера. После перезапуска
-            его нужно ввести снова, иначе зашифрованную копию не скачать. Если пароль забыт,
-            восстановить копию из Drive невозможно — храните пароль отдельно.
-          </div>
-        </div>
         <details class="drive-help">
           <summary>Журнал синхронизаций</summary>
           <div id="drive-log" class="drive-log"></div>
@@ -305,34 +284,6 @@ export async function render(root, app) {
   const drivePullBtn = root.querySelector('#drive-pull');
   const driveDisconnectBtn = root.querySelector('#drive-disconnect');
   const driveLogEl = root.querySelector('#drive-log');
-  const driveEncryptStatus = root.querySelector('#drive-encrypt-status');
-  const drivePasswordInput = root.querySelector('#drive-password');
-
-  function renderEncryptionStatus() {
-    driveEncryptStatus.textContent = hasDrivePassword()
-      ? 'Шифрование включено в этой сессии. Пароль действует до закрытия браузера.'
-      : 'Шифрование выключено — копия загружается как обычный файл базы.';
-  }
-
-  root.querySelector('#drive-encrypt-save').addEventListener('click', () => {
-    try {
-      setDrivePassword(drivePasswordInput.value);
-      drivePasswordInput.value = '';
-      renderEncryptionStatus();
-      renderDriveStatus();
-      app.toast('Шифрование включено. Загрузите копию в Drive.');
-    } catch (e) {
-      app.toast(errorText(e), 'error');
-    }
-  });
-
-  root.querySelector('#drive-encrypt-clear').addEventListener('click', () => {
-    clearDrivePassword();
-    drivePasswordInput.value = '';
-    renderEncryptionStatus();
-    renderDriveStatus();
-    app.toast('Шифрование отключено. Следующая загрузка будет без пароля.');
-  });
 
   function renderDriveLog() {
     const log = getDriveLog();
@@ -352,7 +303,6 @@ export async function render(root, app) {
         const meta = [];
         if (entry.bytes) meta.push(formatBytes(entry.bytes));
         if (entry.automatic) meta.push('авто');
-        if (entry.encrypted) meta.push('зашифровано');
         return `<div class="drive-log-row ${entry.action === 'conflict' ? 'bad' : ''}">
           <b>${escHtml(labels[entry.action] || entry.action)}</b>
           <span>${escHtml(dateTimeRu(entry.at))}${meta.length ? ' · ' + escHtml(meta.join(' · ')) : ''}</span>
@@ -364,7 +314,6 @@ export async function render(root, app) {
 
   async function renderDriveStatus() {
     renderDriveLog();
-    renderEncryptionStatus();
     const status = getDriveStatus();
     driveConnectBtn.disabled = !status.clientId;
     drivePushBtn.disabled = !status.connected;
