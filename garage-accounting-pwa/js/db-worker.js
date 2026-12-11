@@ -9,7 +9,7 @@
 import SQLiteESMFactory from '../vendor/wa-sqlite/dist/wa-sqlite-async.js';
 import * as SQLite from '../vendor/wa-sqlite/src/sqlite-api.js';
 import { OPFSAnyContextVFS } from '../vendor/wa-sqlite/src/OPFSAnyContextVFS.js';
-import { SCHEMA_VERSION, DEFAULT_SETTINGS, DDL, DDL_V2, DDL_V3, DDL_V4, DDL_V5, DDL_V6, DDL_V7 } from './schema.js';
+import { SCHEMA_VERSION, DEFAULT_SETTINGS, DDL, DDL_V2, DDL_V3, DDL_V4, DDL_V5, DDL_V6, DDL_V7, DDL_V8 } from './schema.js';
 import { round2, num } from './money.js';
 import { foldName } from './names.js';
 import {
@@ -190,6 +190,21 @@ async function migrate() {
     try {
       await run(DDL_V7);
       await run('PRAGMA user_version = 7');
+      await run('COMMIT');
+    } catch (e) {
+      try {
+        await run('ROLLBACK');
+      } catch (_) {
+        /* ignore */
+      }
+      throw e;
+    }
+  }
+  if (version < 8) {
+    await run('BEGIN');
+    try {
+      await run(DDL_V8);
+      await run('PRAGMA user_version = 8');
       await run('COMMIT');
     } catch (e) {
       try {
@@ -526,7 +541,7 @@ async function listOrders(mode = 'active') {
         ? 'o.deleted_at IS NULL AND o.archived = 1'
         : 'o.deleted_at IS NULL AND o.archived = 0';
   const rows = await all(`
-    SELECT o.id, o.date, o.auto, o.car_year, o.donor_sum, o.rate, o.archived, o.created_at,
+    SELECT o.id, o.date, o.auto, o.car_year, o.donor_sum, o.rate, o.archived, o.status, o.created_at,
       COALESCE((SELECT SUM(w.cost) FROM order_works w WHERE w.order_id = o.id), 0) AS works_sum,
       COALESCE((SELECT SUM(i.total_rub) FROM order_items i WHERE i.order_id = o.id), 0) AS items_rub,
       COALESCE((SELECT SUM(i.qty * i.price_usd) FROM order_items i WHERE i.order_id = o.id), 0) AS items_usd,
@@ -552,6 +567,7 @@ async function listOrders(mode = 'active') {
       date: o.date,
       auto: o.auto,
       car_year: o.car_year == null ? null : Number(o.car_year),
+      status: o.status || 'new',
       donor_sum: donor,
       rate: Number(o.rate),
       archived: Number(o.archived) || 0,
@@ -705,7 +721,7 @@ async function purgeTrash(kind, id) {
 
 async function getOrder(orderId) {
   const order = await one(
-    'SELECT id, date, auto, car_year, donor_sum, rate, created_at FROM orders WHERE id = ? AND deleted_at IS NULL',
+    'SELECT id, date, auto, car_year, donor_sum, rate, status, created_at FROM orders WHERE id = ? AND deleted_at IS NULL',
     [orderId]
   );
   if (!order) throw new Error('Заказ не найден');
@@ -728,6 +744,7 @@ async function getOrder(orderId) {
     car_year: order.car_year == null ? null : Number(order.car_year),
     donor_sum: Number(order.donor_sum),
     rate: Number(order.rate),
+    status: order.status || 'new',
     created_at: order.created_at,
     works: works.map((w) => ({ name: w.name, cost: Number(w.cost) })),
     items: items.map((i) => ({
@@ -991,8 +1008,20 @@ async function updateOrder(orderId, payload) {
   });
 }
 
-async function deleteOrder(orderId) {
-  const existing = await one('SELECT id, date, auto FROM orders WHERE id = ? AND deleted_at IS NULL', [
+async function setOrderStatus(payload) {
+  const p = payload || {};
+  const id = Number(p.id);
+  const status = String(p.status || '');
+  if (!['new', 'ready', 'issued'].includes(status)) throw new Error('Некорректный статус');
+  const row = await one('SELECT id, date, auto FROM orders WHERE id = ? AND deleted_at IS NULL', [id]);
+  if (!row) throw new Error('Заказ не найден');
+  await run('UPDATE orders SET status = ? WHERE id = ?', [status, id]);
+  const labels = { new: 'в работе', ready: 'готов', issued: 'выдан' };
+  await audit('order', id, 'status', `${row.date} · ${row.auto} → ${labels[status]}`);
+  return { id, status };
+}
+
+async function deleteOrder(orderId) {  const existing = await one('SELECT id, date, auto FROM orders WHERE id = ? AND deleted_at IS NULL', [
     orderId
   ]);
   if (!existing) throw new Error('Заказ не найден');
@@ -2194,6 +2223,7 @@ const handlers = {
   'orders.create': (p) => createOrder(p),
   'orders.update': (p) => updateOrder(Number(p && p.id), p),
   'orders.remove': (p) => deleteOrder(Number(p && p.id)),
+  'orders.setStatus': (p) => setOrderStatus(p),
   'order_photos.get': (p) => getOrderPhoto(p && p.id),
   'order_photos.thumb': (p) => getOrderThumb(p && p.id),
   'order_photos.setThumb': (p) => setOrderThumb(p),

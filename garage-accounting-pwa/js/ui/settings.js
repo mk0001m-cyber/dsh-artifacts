@@ -427,26 +427,34 @@ export async function render(root, app) {
     try {
       await connectDrive(clientId);
       driveConnectBtn.textContent = 'Подключить Google';
-      const remote = await findDriveFile().catch(() => null);
-      const status = getDriveStatus();
-      if (remote && !status.lastSync) {
+      const remoteResult = await inspectDrive().catch((e) => {
+        throw e;
+      });
+      const remote = remoteResult.remote;
+      const remoteFile = remoteResult.file;
+      const local = await call('backup.stats');
+      const lastSync = getDriveStatus().lastSync;
+      const remoteNewer =
+        !lastSync || (remoteFile && remoteFile.modifiedTime && remoteFile.modifiedTime > lastSync);
+      const remoteHasMore =
+        remote && (remote.photos > local.photos || remote.orders > local.orders);
+      if (!remote) {
+        await pushDrive();
+        app.toast('База загружена в Google Drive');
+      } else if (remoteNewer || remoteHasMore) {
         const download = await app.confirm(
-          'В Google Drive уже есть база',
-          'Скачать её на это устройство? Текущая локальная база будет заменена.',
-          { confirmLabel: 'Скачать', danger: true }
+          'Копия в Google Drive отличается',
+          `В Drive: ${remote.orders} заказов, ${remote.photos} фото. Локально: ${local.orders} заказов, ${local.photos} фото.\n\nСкачать копию из Drive? Текущая локальная база будет заменена.`,
+          { confirmLabel: 'Скачать из Drive', danger: true }
         );
         if (download) {
           await pullDrive();
           location.reload();
           return;
         }
-        app.toast('Оставлена локальная база. Загрузите её в Drive кнопкой ниже.');
+        app.toast('Оставлена локальная база. Сравнить можно кнопкой «Сравнить с Drive».');
       }
-      if (!remote) {
-        await pushDrive();
-        app.toast('База загружена в Google Drive');
-      }
-      if (getDriveStatus().lastSync) {
+      if (getDriveStatus().lastSync && !remoteNewer) {
         const sync = await autoDriveSync().catch(() => null);
         if (sync && sync.reload) {
           location.reload();

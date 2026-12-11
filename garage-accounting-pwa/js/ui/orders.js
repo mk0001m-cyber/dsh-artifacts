@@ -12,6 +12,11 @@ export async function render(root, app) {
   let archiveLoading = false;
   let search = '';
   let month = '';
+  let statusFilter = '';
+  let photosOnly = false;
+  let donorsOnly = false;
+  let minSum = '';
+  let maxSum = '';
 
   root.innerHTML = `
     <div class="view-head">
@@ -28,10 +33,27 @@ export async function render(root, app) {
     <div class="orders-filters">
       <div class="search">
         <span>🔍</span>
-        <input type="search" id="orders-search" placeholder="Поиск по автомобилю…" autocomplete="off">
+        <input type="search" id="orders-search" placeholder="Поиск по автомобилю или работе…" autocomplete="off">
       </div>
       <select id="orders-month" aria-label="Месяц"></select>
+      <select id="orders-status" aria-label="Статус">
+        <option value="">Все статусы</option>
+        <option value="new">В работе</option>
+        <option value="ready">Готов</option>
+        <option value="issued">Выдан</option>
+      </select>
     </div>
+    <details class="orders-more">
+      <summary>Ещё фильтры</summary>
+      <div class="orders-more-body">
+        <label class="check-row"><input type="checkbox" id="orders-photos-only"> Только с фото</label>
+        <label class="check-row"><input type="checkbox" id="orders-donors-only"> Только с донорами</label>
+        <div class="grid-2">
+          <label class="field"><span>Сумма от, ₽</span><input id="orders-min" type="number" inputmode="numeric" min="0" step="1"></label>
+          <label class="field"><span>Сумма до, ₽</span><input id="orders-max" type="number" inputmode="numeric" min="0" step="1"></label>
+        </div>
+      </div>
+    </details>
     <div id="orders-list" class="order-list"></div>
   `;
 
@@ -39,6 +61,11 @@ export async function render(root, app) {
   const countEl = root.querySelector('#orders-count');
   const searchInput = root.querySelector('#orders-search');
   const monthSelect = root.querySelector('#orders-month');
+  const statusSelect = root.querySelector('#orders-status');
+  const photosOnlyInput = root.querySelector('#orders-photos-only');
+  const donorsOnlyInput = root.querySelector('#orders-donors-only');
+  const minSumInput = root.querySelector('#orders-min');
+  const maxSumInput = root.querySelector('#orders-max');
   const modeBox = root.querySelector('#orders-mode');
 
   let thumbObserver = null;
@@ -159,7 +186,17 @@ export async function render(root, app) {
     const q = search.trim().toLowerCase();
     const rows = current().filter((order) => {
       if (month && String(order.date).slice(0, 7) !== month) return false;
-      if (q && !String(order.auto).toLowerCase().includes(q)) return false;
+      if (statusFilter && (order.status || 'new') !== statusFilter) return false;
+      if (photosOnly && !(Number(order.photo_count) > 0)) return false;
+      if (donorsOnly && !(Number(order.donor_sum) > 0)) return false;
+      if (minSum !== '' && Number(order.total) < Number(minSum)) return false;
+      if (maxSum !== '' && Number(order.total) > Number(maxSum)) return false;
+      if (q) {
+        const haystack = [order.auto, ...(order.works || []).map((work) => work.name)]
+          .join(' ')
+          .toLowerCase();
+        if (!haystack.includes(q)) return false;
+      }
       return true;
     });
     updateCount(rows.length);
@@ -222,6 +259,28 @@ export async function render(root, app) {
     paint();
   });
 
+  statusSelect.addEventListener('change', () => {
+    statusFilter = statusSelect.value;
+    paint();
+  });
+
+  photosOnlyInput.addEventListener('change', () => {
+    photosOnly = photosOnlyInput.checked;
+    paint();
+  });
+  donorsOnlyInput.addEventListener('change', () => {
+    donorsOnly = donorsOnlyInput.checked;
+    paint();
+  });
+  minSumInput.addEventListener('input', () => {
+    minSum = minSumInput.value;
+    paint();
+  });
+  maxSumInput.addEventListener('input', () => {
+    maxSum = maxSumInput.value;
+    paint();
+  });
+
   root.querySelector('#add-order').addEventListener('click', () => openForm(app));
 
   list.addEventListener('click', async (event) => {
@@ -251,6 +310,24 @@ export async function render(root, app) {
       }
       return;
     }
+    if (btn.dataset.action === 'status') {
+      const next = btn.dataset.status;
+      btn.disabled = true;
+      try {
+        await call('orders.setStatus', { id: order.id, status: next });
+        if (next === 'ready' && isMaxConfigured()) {
+          sendMax(
+            `Гаражный учёт: автомобиль ${order.auto} готов к выдаче (${dateRu(order.date)}).`
+          ).catch((e) => app.toast('Статус сохранён, но MAX: ' + errorText(e), 'error'));
+        }
+        await app.refresh();
+        app.toast(next === 'ready' ? 'Заказ готов' : 'Заказ выдан');
+      } catch (e) {
+        btn.disabled = false;
+        app.toast(errorText(e), 'error');
+      }
+      return;
+    }
     if (mode === 'archive') return;
     if (btn.dataset.action === 'edit') {
       openForm(app, order);
@@ -271,6 +348,10 @@ function countText(count, mode) {
     : `${count} ${plural(count, 'заказ', 'заказа', 'заказов')} · работы, патроны и доноры`;
 }
 
+function statusLabel(status) {
+  return status === 'ready' ? 'Готов' : status === 'issued' ? 'Выдан' : 'В работе';
+}
+
 function orderCard(order, archivedView) {
   const donor = order.donor_sum > 0 ? money(order.donor_sum) : '—';
   const itemsNote = order.items_count
@@ -278,6 +359,13 @@ function orderCard(order, archivedView) {
     : 'нет патронов';
   const year = order.car_year ? ` · ${order.car_year}` : '';
   const photoCount = Number(order.photo_count) || 0;
+  const status = order.status || 'new';
+  const nextStatus = status === 'new' ? 'ready' : status === 'ready' ? 'issued' : '';
+  const statusButton = nextStatus
+    ? `<button class="btn btn-ghost btn-sm" type="button" data-action="status" data-status="${nextStatus}">${
+        nextStatus === 'ready' ? 'Готов' : 'Выдан'
+      }</button>`
+    : '';
   const mainPhoto = order.main_photo_id
     ? `<button class="order-photo" type="button" data-action="photos" data-photo-id="${order.main_photo_id}" aria-label="Открыть фото"><span>📷</span></button>`
     : '';
@@ -292,7 +380,9 @@ function orderCard(order, archivedView) {
       <div class="order-top">
         ${mainPhoto}
         <div>
-          <div class="order-date">${escHtml(dateRu(order.date))}${archivedView ? ' · архив' : ''}</div>
+          <div class="order-date">${escHtml(dateRu(order.date))}${archivedView ? ' · архив' : ''} · <span class="status-badge status-${status}">${statusLabel(
+            status
+          )}</span></div>
           <div class="order-auto">${escHtml(order.auto)}${escHtml(year)}</div>
         </div>
       </div>
@@ -320,6 +410,7 @@ function orderCard(order, archivedView) {
              ${photoCount ? `<div class="order-actions">${photoButton}</div>` : ''}`
           : `<div class="order-actions">
               ${photoButton}
+              ${statusButton}
               ${maxButton}
               <button class="btn btn-ghost btn-sm" type="button" data-action="repeat">Повторить</button>
               <button class="btn btn-ghost btn-sm" type="button" data-action="edit">Изменить</button>
