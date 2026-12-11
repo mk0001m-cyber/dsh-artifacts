@@ -6,8 +6,8 @@
       "title": "Гаражный учёт — PWA (этапы 1–4)",
       "kind": "html",
       "createdAt": "2026-12-05T16:16:33.175Z",
-      "updatedAt": "2026-12-11T14:51:15.996Z",
-      "rev": 40,
+      "updatedAt": "2026-12-11T14:54:14.268Z",
+      "rev": 41,
       "files": [
         "README.md",
         "css/styles.css",
@@ -49,7 +49,7 @@
         "vendor/wa-sqlite/src/sqlite-api.js",
         "vendor/wa-sqlite/src/sqlite-constants.js"
       ],
-      "description": "1.21.0 — диагностика Google Drive: сравнение локальной и удалённой базы по заказам, фото и закупкам."
+      "description": "1.22.0 — миниатюры фото 320 px для быстрых превью на телефоне."
     }
   },
   "tombstones": [

@@ -1,7 +1,7 @@
 import { call } from '../db.js';
 import { escHtml, errorText, money, usd, dateRu, plural } from '../format.js';
 import { monthLabel, parseDay } from '../salary.js';
-import { compressImage, MAX_EXTRA_PHOTOS } from '../photos.js';
+import { compressImage, makeThumbnail, MAX_EXTRA_PHOTOS } from '../photos.js';
 import { isMaxConfigured, sendMax } from '../max.js';
 import { openOrderForm } from './order-form.js';
 
@@ -57,9 +57,23 @@ export async function render(root, app) {
     if (button.dataset.loaded || button.dataset.loading) return;
     button.dataset.loading = '1';
     try {
-      const photo = await call('order_photos.get', { id: Number(button.dataset.photoId) });
+      let thumb = await call('order_photos.thumb', { id: Number(button.dataset.photoId) });
+      let blob = null;
+      if (thumb && thumb.data) {
+        blob = new Blob([thumb.data], { type: 'image/jpeg' });
+      } else {
+        const photo = await call('order_photos.get', { id: Number(button.dataset.photoId) });
+        blob = new Blob([photo.data], { type: photo.mime || 'image/jpeg' });
+        makeThumbnail(blob)
+          .then(async (small) => {
+            const buffer = await small.arrayBuffer();
+            await call('order_photos.setThumb', { id: Number(button.dataset.photoId), data: buffer }, [
+              buffer
+            ]);
+          })
+          .catch(() => {});
+      }
       if (!button.isConnected) return;
-      const blob = new Blob([photo.data], { type: photo.mime || 'image/jpeg' });
       const url = URL.createObjectURL(blob);
       thumbUrls.push(url);
       const img = document.createElement('img');
@@ -391,11 +405,19 @@ async function openPhotos(app, order) {
         try {
           for (const file of kind === 'main' ? files.slice(0, 1) : files) {
             const blob = await compressImage(file);
+            const thumb = await makeThumbnail(blob);
             const buffer = await blob.arrayBuffer();
+            const thumbBuffer = await thumb.arrayBuffer();
             await call(
               'order_photos.add',
-              { orderId: order.id, kind, data: buffer, mime: blob.type || 'image/jpeg' },
-              [buffer]
+              {
+                orderId: order.id,
+                kind,
+                data: buffer,
+                mime: blob.type || 'image/jpeg',
+                thumb: thumbBuffer
+              },
+              [buffer, thumbBuffer]
             );
           }
           await app.refresh();

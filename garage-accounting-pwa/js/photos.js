@@ -23,6 +23,14 @@ function loadImage(file) {
  * Поворачивает по EXIF там, где браузер это умеет (createImageBitmap).
  */
 export async function compressImage(file, maxSide = MAX_SIDE, quality = QUALITY) {
+  return resizeImage(file, maxSide, quality);
+}
+
+export async function makeThumbnail(file, maxSide = 320, quality = 0.72) {
+  return resizeImage(file, maxSide, quality);
+}
+
+async function resizeImage(file, maxSide, quality) {
   if (!file || !String(file.type || '').startsWith('image/')) {
     throw new Error('Выберите файл изображения');
   }

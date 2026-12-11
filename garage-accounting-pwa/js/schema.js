@@ -5,7 +5,7 @@
  * (см. db-worker.js), иначе ON DELETE CASCADE не сработает.
  */
 
-export const SCHEMA_VERSION = 6;
+export const SCHEMA_VERSION = 7;
 
 export const DEFAULT_SETTINGS = {
   rent_per_month: '4000',
@@ -217,4 +217,11 @@ CREATE TABLE IF NOT EXISTS audit_log (
 CREATE INDEX IF NOT EXISTS ix_audit_log_created ON audit_log(created_at);
 CREATE INDEX IF NOT EXISTS ix_orders_deleted ON orders(deleted_at);
 CREATE INDEX IF NOT EXISTS ix_purchases_deleted ON purchases(deleted_at);
+`;
+
+/**
+ * Миграция v6 → v7: миниатюры фото для быстрых превью на телефоне.
+ */
+export const DDL_V7 = `
+ALTER TABLE order_photos ADD COLUMN thumb BLOB;
 `;

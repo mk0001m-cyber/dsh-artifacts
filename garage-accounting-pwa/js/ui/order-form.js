@@ -10,7 +10,7 @@ import {
   errorText
 } from '../format.js';
 import { carBrands, modelsFor, splitAuto, composeAuto } from '../car-models.js';
-import { compressImage, MAX_EXTRA_PHOTOS } from '../photos.js';
+import { compressImage, makeThumbnail, MAX_EXTRA_PHOTOS } from '../photos.js';
 
 /**
  * Форма заказа (создание и редактирование).
@@ -150,7 +150,9 @@ export async function openOrderForm(app, orderId = null, options = {}) {
   const extraPreview = wrapper.querySelector('#of-extra-preview');
 
   let mainPhotoBlob = null;
+  let mainPhotoThumb = null;
   const extraPhotoBlobs = [];
+  const extraPhotoThumbs = [];
   let photoUrls = [];
   let mainPhotoBusy = false;
   let extraPhotosBusy = false;
@@ -198,6 +200,7 @@ export async function openOrderForm(app, orderId = null, options = {}) {
     mainPreview.addEventListener('click', (event) => {
       if (!event.target.closest('[data-remove-main]')) return;
       mainPhotoBlob = null;
+      mainPhotoThumb = null;
       renderPhotos();
     });
   }
@@ -207,6 +210,7 @@ export async function openOrderForm(app, orderId = null, options = {}) {
       if (!btn) return;
       const index = Number(btn.closest('.photo-thumb').dataset.index);
       extraPhotoBlobs.splice(index, 1);
+      extraPhotoThumbs.splice(index, 1);
       renderPhotos();
     });
   }
@@ -220,6 +224,7 @@ export async function openOrderForm(app, orderId = null, options = {}) {
       mainPhotoInput.disabled = true;
       try {
         mainPhotoBlob = await compressImage(file);
+        mainPhotoThumb = await makeThumbnail(mainPhotoBlob);
         renderPhotos();
       } catch (e) {
         app.toast(errorText(e), 'error');
@@ -246,6 +251,7 @@ export async function openOrderForm(app, orderId = null, options = {}) {
             continue;
           }
           extraPhotoBlobs.push(await compressImage(file));
+          extraPhotoThumbs.push(await makeThumbnail(extraPhotoBlobs[extraPhotoBlobs.length - 1]));
         }
         renderPhotos();
         if (skipped) app.toast(`Можно добавить не больше ${MAX_EXTRA_PHOTOS} дополнительных фото`, 'error');
@@ -675,16 +681,28 @@ export async function openOrderForm(app, orderId = null, options = {}) {
       let transfer = [];
       if (!editing) {
         const mainBuffer = mainPhotoBlob ? await mainPhotoBlob.arrayBuffer() : null;
+        const mainThumbBuffer = mainPhotoThumb ? await mainPhotoThumb.arrayBuffer() : null;
         const extraBuffers = [];
-        for (const blob of extraPhotoBlobs) extraBuffers.push(await blob.arrayBuffer());
+        const extraThumbBuffers = [];
+        for (let i = 0; i < extraPhotoBlobs.length; i += 1) {
+          extraBuffers.push(await extraPhotoBlobs[i].arrayBuffer());
+          extraThumbBuffers.push(
+            extraPhotoThumbs[i] ? await extraPhotoThumbs[i].arrayBuffer() : null
+          );
+        }
         payload.mainPhoto = mainBuffer
-          ? { data: mainBuffer, mime: mainPhotoBlob.type || 'image/jpeg' }
+          ? {
+              data: mainBuffer,
+              mime: mainPhotoBlob.type || 'image/jpeg',
+              thumb: mainThumbBuffer
+            }
           : null;
         payload.extraPhotos = extraBuffers.map((data, index) => ({
           data,
-          mime: extraPhotoBlobs[index].type || 'image/jpeg'
+          mime: extraPhotoBlobs[index].type || 'image/jpeg',
+          thumb: extraThumbBuffers[index]
         }));
-        transfer = [mainBuffer, ...extraBuffers].filter(Boolean);
+        transfer = [mainBuffer, mainThumbBuffer, ...extraBuffers, ...extraThumbBuffers].filter(Boolean);
       }
       const result = editing
         ? await call('orders.update', Object.assign({ id: orderId }, payload))

@@ -9,7 +9,7 @@
 import SQLiteESMFactory from '../vendor/wa-sqlite/dist/wa-sqlite-async.js';
 import * as SQLite from '../vendor/wa-sqlite/src/sqlite-api.js';
 import { OPFSAnyContextVFS } from '../vendor/wa-sqlite/src/OPFSAnyContextVFS.js';
-import { SCHEMA_VERSION, DEFAULT_SETTINGS, DDL, DDL_V2, DDL_V3, DDL_V4, DDL_V5, DDL_V6 } from './schema.js';
+import { SCHEMA_VERSION, DEFAULT_SETTINGS, DDL, DDL_V2, DDL_V3, DDL_V4, DDL_V5, DDL_V6, DDL_V7 } from './schema.js';
 import { round2, num } from './money.js';
 import { foldName } from './names.js';
 import {
@@ -175,6 +175,21 @@ async function migrate() {
     try {
       await run(DDL_V6);
       await run('PRAGMA user_version = 6');
+      await run('COMMIT');
+    } catch (e) {
+      try {
+        await run('ROLLBACK');
+      } catch (_) {
+        /* ignore */
+      }
+      throw e;
+    }
+  }
+  if (version < 7) {
+    await run('BEGIN');
+    try {
+      await run(DDL_V7);
+      await run('PRAGMA user_version = 7');
       await run('COMMIT');
     } catch (e) {
       try {
@@ -753,6 +768,28 @@ async function getOrderPhoto(photoId) {
   };
 }
 
+async function getOrderThumb(photoId) {
+  const row = await one('SELECT id, thumb FROM order_photos WHERE id = ?', [Number(photoId)]);
+  if (!row) throw new Error('Фото не найдено');
+  let data = row.thumb;
+  if (data instanceof ArrayBuffer) data = new Uint8Array(data);
+  else if (!(data instanceof Uint8Array)) data = new Uint8Array(data || []);
+  return {
+    id: Number(row.id),
+    data: data.byteLength ? data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength) : null
+  };
+}
+
+async function setOrderThumb(payload) {
+  const p = payload || {};
+  const id = Number(p.id);
+  const row = await one('SELECT id FROM order_photos WHERE id = ?', [id]);
+  if (!row) throw new Error('Фото не найдено');
+  const { bytes } = normalizePhoto({ data: p.data, mime: 'image/jpeg' });
+  await run('UPDATE order_photos SET thumb = ? WHERE id = ?', [bytes, id]);
+  return { id, bytes: bytes.byteLength };
+}
+
 async function addOrderPhotoToOrder(payload) {
   const p = payload || {};
   const orderId = Number(p.orderId);
@@ -861,9 +898,17 @@ function normalizePhoto(photo) {
 
 async function addOrderPhoto(orderId, kind, photo) {
   const { bytes, mime } = normalizePhoto(photo);
+  let thumb = null;
+  if (photo && photo.thumb) {
+    try {
+      thumb = normalizePhoto({ data: photo.thumb, mime: 'image/jpeg' }).bytes;
+    } catch (_) {
+      thumb = null;
+    }
+  }
   await run(
-    'INSERT INTO order_photos(order_id, kind, mime, bytes, data) VALUES(?, ?, ?, ?, ?)',
-    [orderId, kind, mime, bytes.byteLength, bytes]
+    'INSERT INTO order_photos(order_id, kind, mime, bytes, data, thumb) VALUES(?, ?, ?, ?, ?, ?)',
+    [orderId, kind, mime, bytes.byteLength, bytes, thumb]
   );
 }
 
@@ -2150,6 +2195,8 @@ const handlers = {
   'orders.update': (p) => updateOrder(Number(p && p.id), p),
   'orders.remove': (p) => deleteOrder(Number(p && p.id)),
   'order_photos.get': (p) => getOrderPhoto(p && p.id),
+  'order_photos.thumb': (p) => getOrderThumb(p && p.id),
+  'order_photos.setThumb': (p) => setOrderThumb(p),
   'order_photos.add': (p) => addOrderPhotoToOrder(p),
   'order_photos.remove': (p) => removeOrderPhoto(p && p.id),
 
