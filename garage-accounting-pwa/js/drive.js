@@ -406,8 +406,24 @@ export async function pushDrive({ force = false, automatic = false } = {}) {
   }
 }
 
-export async function pullDrive() {
-  if (pushTimer) {
+export async function inspectDrive() {
+  const file = await findDriveFile();
+  if (!file) return { file: null, remote: null };
+  const response = await api(`/files/${encodeURIComponent(file.id)}?alt=media`);
+  const buffer = await response.arrayBuffer();
+  if (buffer.byteLength >= 7) {
+    const head = new TextDecoder().decode(new Uint8Array(buffer, 0, 7));
+    if (head === LEGACY_ENCRYPTED_PREFIX) {
+      throw new Error(
+        'В Google Drive лежит зашифрованная копия от версии 1.19. Шифрование удалено — загрузите новую копию из приложения.'
+      );
+    }
+  }
+  const remote = await call('backup.inspect', { buffer }, [buffer]);
+  return { file, remote };
+}
+
+export async function pullDrive() {  if (pushTimer) {
     clearTimeout(pushTimer);
     pushTimer = null;
   }

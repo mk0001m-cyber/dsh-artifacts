@@ -2015,6 +2015,12 @@ async function verifyDatabaseBuffer(buffer) {
     const patrons = Number(
       Object.values((await allOn(connection, 'SELECT COUNT(*) AS n FROM price_patrons'))[0])[0]
     ) || 0;
+    const photos = Number(
+      Object.values((await allOn(connection, 'SELECT COUNT(*) AS n FROM order_photos'))[0])[0]
+    ) || 0;
+    const purchases = Number(
+      Object.values((await allOn(connection, 'SELECT COUNT(*) AS n FROM purchases'))[0])[0]
+    ) || 0;
     const last = Object.values((await allOn(connection, 'SELECT MAX(date) AS d FROM orders'))[0])[0];
     return {
       ok: true,
@@ -2022,6 +2028,8 @@ async function verifyDatabaseBuffer(buffer) {
       orders,
       works,
       patrons,
+      photos,
+      purchases,
       lastOrder: last || '',
       bytes: bytes.byteLength
     };
@@ -2041,6 +2049,11 @@ async function verifyDatabaseBuffer(buffer) {
       }
     }
   }
+}
+
+async function backupStats() {
+  const buffer = await exportDb();
+  return verifyDatabaseBuffer(buffer);
 }
 
 async function verifyBackups() {
@@ -2187,6 +2200,7 @@ const handlers = {
   'backup.status': () => backupStatus(),
   'backup.verify': () => verifyBackups(),
   'backup.inspect': (p) => verifyDatabaseBuffer(p && p.buffer),
+  'backup.stats': () => backupStats(),
   'backup.snapshot': (p) => readSnapshot(p && p.name),
   'backup.restore': (p) => restoreSnapshot(p && p.name)
 };

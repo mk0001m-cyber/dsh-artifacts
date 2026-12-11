@@ -12,7 +12,8 @@ import {
   autoDriveSync,
   renderDriveIndicator,
   getDriveLog,
-  clearDriveLog
+  clearDriveLog,
+  inspectDrive
 } from '../drive.js';
 import {
   isPinEnabled,
@@ -142,6 +143,8 @@ export async function render(root, app) {
         </label>
         <button class="btn btn-ghost btn-block" id="drive-save-client" type="button" style="margin-top:8px">Сохранить Client ID</button>
         <div id="drive-status" class="backup-status" style="margin-top:10px">Проверка…</div>
+        <button class="btn btn-ghost btn-block" id="drive-compare" type="button" style="margin-top:8px">🔍 Сравнить с Drive</button>
+        <div id="drive-compare-result" class="backup-verify"></div>
         <label class="check-row">
           <input type="checkbox" id="drive-auto" ${drive.auto ? 'checked' : ''}>
           Автосинхронизация после изменений
@@ -284,6 +287,8 @@ export async function render(root, app) {
   const drivePullBtn = root.querySelector('#drive-pull');
   const driveDisconnectBtn = root.querySelector('#drive-disconnect');
   const driveLogEl = root.querySelector('#drive-log');
+  const driveCompareBtn = root.querySelector('#drive-compare');
+  const driveCompareEl = root.querySelector('#drive-compare-result');
 
   function renderDriveLog() {
     const log = getDriveLog();
@@ -312,6 +317,48 @@ export async function render(root, app) {
       .join('');
   }
 
+  driveCompareBtn.addEventListener('click', async () => {
+    driveCompareBtn.disabled = true;
+    driveCompareBtn.textContent = 'Сравнение…';
+    driveCompareEl.innerHTML = '<div class="rate-note">Читаем локальную базу и копию Drive…</div>';
+    try {
+      const [local, remoteResult] = await Promise.all([
+        call('backup.stats'),
+        inspectDrive()
+      ]);
+      const remote = remoteResult.remote;
+      if (!remote) {
+        driveCompareEl.innerHTML =
+          '<div class="verify-row bad"><b>В Drive нет файла</b><span>Загрузите базу кнопкой «Загрузить в Drive».</span></div>';
+        return;
+      }
+      const fmt = (s) =>
+        `<div class="verify-row"><b>${s.title}</b><span>заказов: ${s.orders} · фото: ${s.photos} · закупок: ${s.purchases} · ${formatBytes(
+          s.bytes
+        )}${s.lastOrder ? ' · последний заказ: ' + escHtml(dateRu(s.lastOrder)) : ''}${
+          s.modifiedTime ? ' · изменён: ' + escHtml(dateTimeRu(s.modifiedTime)) : ''
+        }</span></div>`;
+      const diff =
+        local.orders !== remote.orders || local.photos !== remote.photos
+          ? `<div class="verify-row bad"><b>Базы различаются</b><span>${
+              remote.photos > local.photos
+                ? 'В Drive больше фото — вероятно, на устройстве старая копия.'
+                : local.photos > remote.photos
+                  ? 'В локальной базе больше фото — загрузите её в Drive.'
+                  : 'Количество заказов отличается — сравните даты.'
+            }</span></div>`
+          : '<div class="verify-row ok"><b>Базы совпадают по заказам и фото</b></div>';
+      driveCompareEl.innerHTML = fmt({ ...local, title: 'Локально' }) +
+        fmt({ ...remote, title: 'Google Drive', modifiedTime: remoteResult.file.modifiedTime }) +
+        diff;
+    } catch (e) {
+      driveCompareEl.innerHTML = `<div class="note err">${escHtml(errorText(e))}</div>`;
+    } finally {
+      driveCompareBtn.disabled = !getDriveStatus().connected;
+      driveCompareBtn.textContent = '🔍 Сравнить с Drive';
+    }
+  });
+
   async function renderDriveStatus() {
     renderDriveLog();
     const status = getDriveStatus();
@@ -319,6 +366,7 @@ export async function render(root, app) {
     drivePushBtn.disabled = !status.connected;
     drivePullBtn.disabled = !status.connected;
     driveDisconnectBtn.disabled = !status.connected;
+    driveCompareBtn.disabled = !status.connected;
     if (!status.clientId) {
       driveStatusEl.textContent = 'Укажите OAuth Client ID и сохраните.';
       return;
